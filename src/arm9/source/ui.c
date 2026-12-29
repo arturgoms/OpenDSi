@@ -48,6 +48,7 @@ static const pal_t *pal = &pals[0];
 #define C_WHITE RGB(31, 31, 31)
 
 bool (*ui_poll_hook)(void);
+bool ui_grid; // Opt-in game browser view.
 static u16 bg_top[256 * 192], bg_bot[256 * 192], bot_buf[256 * 192];
 static int page, bg3_top, bg3_bot;
 static u16 *sel_buf, *top_buf, *home_top;   // 96 KB each, only while the UI runs (ui_close: a game gets the memory)
@@ -628,7 +629,7 @@ static void top_intro(u16 *fb, int f)
 }
 
 // Top for the browser: the item's tile, its name, the folder.
-static int ti_look = -1;   // -1: no browser item has been drawn
+static int ti_look = -1; static char ti_dir[64];   // -1: no browser item has been drawn
 #define TOP_H 22                        // status strips: rows 0-21 and 168-191
 static void top_status(bool browse)     // the corners only
 {
@@ -644,6 +645,12 @@ static void top_tick(void)              // once per picture: battery, SD card or
     bool n = batt_poll();
     if (!(++tt_n & 15)) { net_look(s); n |= strcmp(s, st_net) != 0; }
     if (n || sd_new) { sd_new = false; PT(8, top_status(st_browse)); }
+}
+static void folder_mark(u16 *fb, int x, int y, int w, int h, u16 color)
+{
+    int radius = w < 12 ? 0 : 2;
+    rfill(fb, x + 1, y, w / 2, h / 3 + 1, radius, color, 31);
+    rfill(fb, x, y + h / 3, w, h - h / 3, radius, color, 31);
 }
 static void draw_rom_icon(u16 *fb, const u16 *pixels, int x, int y)
 {
@@ -689,13 +696,19 @@ static void top_item(const char *folder, const char *name, int kind, bool fav, c
     card(fb, 8, 68, 240, 94, 8, false);
     rfill(fb, 14, 78, 40, 40, 5, C_PALE, 31);
     if (icon) draw_rom_icon(fb, icon, 18, 82);
+    else if (!kind) folder_mark(fb, 19, 86, 30, 23, RGB(28, 19, 5));
     else text_mid(fb, &ui_font_xs, 34, 78, 40, kind == 1 ? "NDS" : kind == 2 ? "GBA" : "DIR", C_TEXT);
     if (fav) draw_img(fb, &ui_star, 28, 124, 31);
 
     char filename[260];
-    snprintf(filename, sizeof(filename), "%s", name);
+    if (!kind) snprintf(filename, sizeof(filename), "%s/%s", !strcmp(folder, "/") ? "" : folder, name);
+    else snprintf(filename, sizeof(filename), "%s", name);
     fit(&ui_font_xs, filename, 222);
-    if (banner_title && banner_title[0] && banner_title[0] != '\n') top_banner_text(fb, banner_title);
+    if (!kind) {
+        char title[ROM_TITLE_SIZE + 8];
+        snprintf(title, sizeof(title), "%.127s\nFolder", name);
+        top_banner_text(fb, title);
+    } else if (banner_title && banner_title[0] && banner_title[0] != '\n') top_banner_text(fb, banner_title);
     else {
         char title[260];
         snprintf(title, sizeof(title), "%.127s", name);
@@ -714,6 +727,40 @@ static void top_item(const char *folder, const char *name, int kind, bool fav, c
     }
     rfill(fb, 16, 141, 224, 1, 0, C_LINE, 31);
     draw_text(fb, &ui_font_xs, 17, cap_y(&ui_font_xs, 144, 13), filename, C_GRAY, 31);
+}
+#define LIST_NAME_Y 116
+static void top_list_item(const char *folder, const char *name, int kind, bool fav)     // rows 22-167
+{
+    u16 *fb = top_buf;
+    char s[64];
+    snprintf(s, sizeof(s), "%.60s", folder);
+    int look = !name ? 0 : 1 + kind * 2 + fav;
+    if (look != ti_look || strcmp(s, ti_dir)) {            // folder and icon: seldom new
+        ti_look = look; snprintf(ti_dir, sizeof(ti_dir), "%s", s);
+        memcpy(fb + TOP_H * 256, bg_top + TOP_H * 256, (LIST_NAME_Y - TOP_H) * 512);
+        top_rows(TOP_H, LIST_NAME_Y);
+        fit(&ui_font_s, s, 230);
+        draw_text(fb, &ui_font_s, 128 - text_w(&ui_font_s, s) / 2, cap_y(&ui_font_s, 24, 12), s, C_GRAY, 31);
+        if (name) {
+            card(fb, 92, 44, 72, 64, 14, true);
+            draw_tint(fb, kind == 1 ? &ui_icon_nds : kind == 2 ? &ui_icon_gba : &ui_icon_sd, 102, 52, C_WHITE, 31);
+            if (fav) { rfill(fb, 153, 38, 18, 18, 9, C_CARD, 31); draw_img(fb, &ui_star, 156, 41, 31); }
+        }
+    }
+    memcpy(fb + LIST_NAME_Y * 256, bg_top + LIST_NAME_Y * 256, 44 * 512);
+    top_rows(LIST_NAME_Y, LIST_NAME_Y + 44);
+    if (!name) return;
+    char a[128], b[128] = "";
+    snprintf(a, sizeof(a), "%s", name);
+    char *dot = strrchr(a, '.'); if (dot && kind) *dot = 0;
+    if (text_w(&ui_font_m, a) > 236) {                     // two lines: split at a space
+        int cut = (int)strlen(a) - 1;
+        while (cut > 0) { if (a[cut] == ' ') { a[cut] = 0; int w = text_w(&ui_font_m, a); a[cut] = ' '; if (w <= 236) break; } cut--; }
+        if (cut > 0) { snprintf(b, sizeof(b), "%s", a + cut + 1); a[cut] = 0; }
+        fit(&ui_font_m, a, 236); fit(&ui_font_m, b, 236);
+    }
+    text_mid(fb, &ui_font_m, 128, 120, 16, a, C_TEXT);
+    if (b[0]) text_mid(fb, &ui_font_m, 128, 140, 16, b, C_TEXT);
 }
 static void top_home(void) { memcpy(top_buf, home_top, 256 * 192 * 2); top_status(false); ti_look = -1; }
 
@@ -988,14 +1035,20 @@ static int kind_of(const char *n)
     if (!strcasecmp(e, ".gba")) return 2;
     return 0;
 }
-static int ent_cmp(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+// The byte before each name records whether the entry is a directory.
+static int ent_name_cmp(const char *a, const char *b)
+{
+    if (a[-1] != b[-1]) return b[-1] - a[-1];
+    return strcasecmp(a, b);
+}
+static int ent_cmp(const void *a, const void *b) { return ent_name_cmp(*(char *const *)a, *(char *const *)b); }
 static void tabs_make(void);
 static void dir_read(void)
 {
     nent = 0;
     size_t used = 0;
     DIR *d = opendir(bdir);
-    if (!d) return;
+    if (!d) { tabs_make(); return; }
     struct dirent *e;
     while ((e = readdir(d)) && nent < EMAX) {
         if (e->d_name[0] == '.') continue;
@@ -1008,7 +1061,7 @@ static void dir_read(void)
         ent[nent++] = p + 1;
     }
     closedir(d);
-    qsort(ent, (size_t)nent, sizeof(ent[0]), ent_cmp);      // always alphabetical (folders and games together)
+    qsort(ent, (size_t)nent, sizeof(ent[0]), ent_cmp);      // directories first, then games, both alphabetical
     for (int i = 0; i < nent; i++) ent_isdir[i] = (u8)ent[i][-1];
     tabs_make();
 }
@@ -1040,7 +1093,7 @@ static int pre_thread(void *arg)
             }
             po[used] = isd; strcpy(po + used + 1, e->d_name);
             int a = 0, b = n;                                    // sorted while it grows (no long step at the end)
-            while (a < b) { int m = (a + b) / 2; if (strcasecmp(po + of[m] + 1, e->d_name) <= 0) a = m + 1; else b = m; }
+            while (a < b) { int m = (a + b) / 2; if (ent_name_cmp(po + of[m] + 1, po + used + 1) <= 0) a = m + 1; else b = m; }
             memmove(of + a + 1, of + a, (size_t)(n - a) * sizeof(*of)); of[a] = used; n++; used += l;
         }
         if (d) closedir(d);
@@ -1070,20 +1123,24 @@ static void dir_get(int k)                                          // the list 
     tabs_make();
 }
 static void ent_path(char *p, int i) { snprintf(p, 256, "%s/%s", strcmp(bdir, "/") ? bdir : "", ent[i]); }
-// Tabs: 0 = star, then only the first letters that games have ('#': digits and signs).
-static char tabc[28];
+// Tabs: star, optional folders, then first letters of games ('#': digits and signs).
+static char tabc[29];
 static int ntab = 1;
 static char key_of(const char *n) { int c = toupper((unsigned char)n[0]); return c >= 'A' && c <= 'Z' ? (char)c : '#'; }
 static void tabs_make(void)
 {
-    bool has[27] = { 0 };
-    for (int i = 0; i < nent; i++) { char c = key_of(ent[i]); has[c == '#' ? 0 : c - 'A' + 1] = true; }
+    bool has[27] = { 0 }, folders = !nent;
+    for (int i = 0; i < nent; i++) {
+        if (ent_isdir[i]) { folders = true; continue; }
+        char c = key_of(ent[i]); has[c == '#' ? 0 : c - 'A' + 1] = true;
+    }
     ntab = 1;
+    if (folders) tabc[ntab++] = '/';
     for (int k = 0; k < 27; k++) if (has[k]) tabc[ntab++] = k ? (char)('A' + k - 1) : '#';
 }
 static int tab_of(int i)                                     // the tab of entry i
 {
-    char c = key_of(ent[i]);
+    char c = ent_isdir[i] ? '/' : key_of(ent[i]);
     for (int t = 1; t < ntab; t++) if (tabc[t] == c) return t;
     return 1;
 }
@@ -1106,8 +1163,14 @@ static const char *star_path(int i) { return i < nrec ? recs[i] : favs[i - nrec]
 #define GRID_COUNT (GRID_COLS * GRID_ROWS)
 #define CELL_W 49
 #define CELL_H 53
+#define ROW_Y 23
+#define ROW_H 21
+#define ROWS 8
+#define ROW_X 9
+#define ROW_W 236
 static int tab_pitch(void) { int p = 216 / ntab; return p > 16 ? 16 : p; }
-static int tab_x(int t) { int p = tab_pitch(); return 21 + (216 - ntab * p) / 2 + t * p + (p - 9) / 2; }
+static int tab_start(void) { return 21 + (216 - ntab * tab_pitch()) / 2; }
+static int tab_x(int t) { int p = tab_pitch(); return tab_start() + t * p + (p - 9) / 2; }
 static int bro_top, bro_cnt; static bool bro_star;
 static struct { bool checked, valid; u16 pixels[ROM_ICON_SIZE * ROM_ICON_SIZE]; char title[ROM_TITLE_SIZE]; } grid_icons[GRID_COUNT];
 static box_t grid_box(int i)
@@ -1133,9 +1196,14 @@ static void bro_tabs(int tab)
     rfill(fb, 1, TAB_Y - 1, 254, TAB_H + 2, 8, C_CARD, 31);                       // the tab strip
     key_cap(fb, 3, TAB_Y + 1, 'L', true, 31);
     key_cap(fb, 240, TAB_Y + 1, 'R', true, 31);
-    rfill(fb, tab_x(tab) - 2, TAB_Y + 1, 12, 13, 6, tab ? C_CYAN : RGB(31, 27, 14), 31);
+    int pitch = tab_pitch(), highlight = pitch < 12 ? pitch : 12;
+    rfill(fb, tab_start() + tab * pitch + (pitch - highlight) / 2, TAB_Y + 1, highlight, 13, highlight / 2, tab ? C_CYAN : RGB(31, 27, 14), 31);
     draw_img(fb, &ui_star_s, tab_x(0), TAB_Y + 3, 31);
-    for (int t = 1; t < ntab; t++) draw_char_c(fb, &ui_font_tab, tab_x(t) - 1, TAB_Y + 1, 10, 13, tabc[t], t == tab ? C_WHITE : C_TEXT, 31);
+    for (int t = 1; t < ntab; t++) {
+        u16 color = t == tab ? C_WHITE : C_TEXT;
+        if (tabc[t] == '/') folder_mark(fb, tab_x(t) + 1, TAB_Y + 4, 7, 7, color);
+        else draw_char_c(fb, &ui_font_tab, tab_x(t) - 1, TAB_Y + 1, 10, 13, tabc[t], color, 31);
+    }
     bot_rows(0, 21);
 }
 static void grid_cell(u16 *fb, int i, bool sel)
@@ -1152,9 +1220,15 @@ static void grid_cell(u16 *fb, int i, bool sel)
     int kind = folder ? 0 : kind_of(path);
     card(fb, b.x + 2, b.y + 2, b.w - 4, b.h - 6, 7, sel);
     const u16 *icon = grid_icon(i);
-    if (icon) draw_rom_icon(fb, icon, b.x + (b.w - 32) / 2, b.y + 8);
+    if (folder) {
+        folder_mark(fb, b.x + 10, b.y + 8, 29, 22, sel ? C_WHITE : RGB(28, 19, 5));
+        char label[260]; snprintf(label, sizeof(label), "%s", base(path));
+        const ui_font_t *font = text_w(&ui_font_xs, label) <= b.w - 8 ? &ui_font_xs : &ui_font_tab;
+        fit(font, label, b.w - 8);
+        text_mid(fb, font, b.x + b.w / 2, b.y + 32, 12, label, sel ? C_WHITE : C_TEXT);
+    } else if (icon) draw_rom_icon(fb, icon, b.x + (b.w - 32) / 2, b.y + 8);
     else {
-        const char *label = folder ? "DIR" : kind == 1 ? "NDS" : kind == 2 ? "GBA" : "FILE";
+        const char *label = kind == 1 ? "NDS" : kind == 2 ? "GBA" : "FILE";
         rfill(fb, b.x + 8, b.y + 9, 33, 30, 5, sel ? C_WHITE : C_PALE, 31);
         text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 9, 30, label, sel ? RGB(4, 18, 23) : C_TEXT);
     }
@@ -1177,6 +1251,70 @@ static void grid_page(int part)
         snprintf(pages, sizeof(pages), "%d / %d", bro_top / GRID_COUNT + 1, (bro_cnt + GRID_COUNT - 1) / GRID_COUNT);
         text_mid(bot_buf, &ui_font_xs, 128, 181, 11, pages, C_TEXT);
     }
+    bot_rows(21, 192);
+}
+
+static box_t row_box(int i) { return (box_t){ ROW_X, ROW_Y + (i - bro_top) * ROW_H, ROW_W, ROW_H }; }
+
+static void list_row(u16 *fb, int i, bool sel)
+{
+    box_t b = row_box(i); int y = b.y;
+    rfill(fb, ROW_X, y, ROW_W, ROW_H, 0, C_CARD, 31);
+    if (i >= bro_cnt) return;
+    if (sel) rfill2(fb, ROW_X, y + 1, ROW_W, ROW_H - 2, 7, RGB(8, 23, 28), RGB(5, 20, 26), 31);
+    else if (i - bro_top < ROWS - 1 && i + 1 < bro_cnt) rfill(fb, ROW_X + 6, y + ROW_H - 1, ROW_W - 12, 1, 0, C_PALE, 31);
+    const char *nm; bool isd = false, fav, rec = false;
+    if (bro_star) { nm = base(star_path(i)); rec = i < nrec; fav = fav_find(star_path(i)) >= 0; }
+    else { nm = ent[i]; isd = ent_isdir[i]; char p[256]; ent_path(p, i); fav = fav_find(p) >= 0; }
+    int k = isd ? 0 : kind_of(nm);
+    const char *tag = isd ? "DIR" : k == 1 ? "NDS" : "GBA";
+    u16 tc = isd ? C_GRAY : k == 1 ? C_CYAN : pal->gba;
+    rfill(fb, ROW_X + 5, y + 4, 32, 13, 6, sel ? C_WHITE : tc, 31);
+    text_mid(fb, &ui_font_xs, ROW_X + 21, y + 4, 13, tag, sel ? RGB(4, 18, 23) : C_WHITE);
+    char s[160];
+    snprintf(s, sizeof(s), "%s", nm);
+    char *dot = strrchr(s, '.'); if (dot && k) *dot = 0;
+    int right = ROW_X + ROW_W - 6;
+    if (fav) { right -= 13; draw_img(fb, &ui_star, right, y + 4, 31); right -= 4; }
+    if (rec) { right -= text_w(&ui_font_xs, "recent"); draw_text(fb, &ui_font_xs, right, cap_y(&ui_font_xs, y, ROW_H), "recent", sel ? C_WHITE : C_CYAN, 31); right -= 6; }
+    fit(&ui_font_s, s, right - (ROW_X + 43));
+    draw_text(fb, &ui_font_s, ROW_X + 43, cap_y(&ui_font_s, y, ROW_H), s, sel ? C_WHITE : C_TEXT, 31);
+}
+static void list_bar(void)                                                          // scroll bar
+{
+    for (int y = 21; y < 192; y++) memcpy(bot_buf + y * 256 + 250, bg_bot + y * 256 + 250, 12);
+    if (bro_cnt <= ROWS) return;
+    int h = 166 * ROWS / bro_cnt; if (h < 10) h = 10;
+    rfill(bot_buf, 251, 23 + (166 - h) * bro_top / (bro_cnt - ROWS), 3, h, 1, C_CYAN, 31);
+}
+static void list_page(int part)                                                     // all rows: part 0, 1
+{
+    u16 *fb = bot_buf;
+    if (!part) {
+        memcpy(fb + 21 * 256, bg_bot + 21 * 256, 171 * 512);
+        rfill(fb, 4, 21, 245, 171, 4, C_LINE, 31); rfill(fb, 5, 22, 243, 169, 4, C_CARD, 31);
+    }
+    for (int r = part * ROWS / 2; r < (part + 1) * ROWS / 2; r++) list_row(fb, bro_top + r, false);
+    if (!part) return;
+    if (!bro_cnt) {
+        text_mid(fb, &ui_font_s, 128, 92, 16, bro_star ? "No recent or favorite games yet" : "No games here", C_SOFT);
+        text_mid(fb, &ui_font_xs, 128, 110, 12, bro_star ? "X on a game adds a favorite" : "Copy your games to the SD card: /roms", C_GRAY);
+    }
+    list_bar();
+    bot_rows(21, 192);
+}
+static void list_scroll(int top)                                                    // one row up or down: move, draw one
+{
+    int d = top - bro_top; bro_top = top;
+    size_t w = ROW_W * 2, n = (ROWS - 1) * ROW_H;
+    u16 *a = bot_buf + ROW_Y * 256 + ROW_X, *b = a + ROW_H * 256;
+    if (d > 0) for (size_t y = 0; y < n; y++) memcpy(a + y * 256, b + y * 256, w);
+    else for (size_t y = n; y--;) memcpy(b + y * 256, a + y * 256, w);
+    int nw = d > 0 ? top + ROWS - 1 : top;
+    list_row(bot_buf, nw, false);
+    if (d > 0) list_row(bot_buf, nw - 1, false);                                     // its line below was missing
+    else list_row(bot_buf, top + ROWS - 1, false);                                    // the last row has no line
+    list_bar();
     bot_rows(21, 192);
 }
 
@@ -1224,31 +1362,42 @@ int ui_browse(int what, char *out, int out_n)
     }
     if (tab >= ntab) tab = ntab > 1 ? 1 : 0;
     ui_where = 2;
+    box_fn item_box = ui_grid ? grid_box : row_box;
+    void (*draw_item)(u16 *, int, bool) = ui_grid ? grid_cell : list_row;
+    void (*draw_page)(int) = ui_grid ? grid_page : list_page;
     fade_t rf = { cur, cur, FADE };
     bool all = true, redraw_top = true, redraw_tabs = true, fresh = false; int part = 0;
     ti_look = -1; top_status(true);
     for (;;) {
         bro_star = tab == 0; bro_cnt = bro_star ? star_n() : nent;
         if (cur >= bro_cnt) cur = bro_cnt ? bro_cnt - 1 : 0;
-        top = cur / GRID_COUNT * GRID_COUNT;
+        if (ui_grid) top = cur / GRID_COUNT * GRID_COUNT;
+        else {
+            if (cur < top) top = cur;
+            if (cur >= top + ROWS) top = cur - ROWS + 1;
+        }
         bool star = bro_star; int cnt = bro_cnt;
         if (all || top != bro_top || part) {
-            if (all || top != bro_top) {
-                part = 0;
-                memset(grid_icons, 0, sizeof(grid_icons));
-                sel_box.h = 0;
+            if (!ui_grid && !all && !part && (top == bro_top + 1 || top == bro_top - 1)) {
+                PT(1, list_scroll(top)); fresh = true;
+            } else {
+                if (all || top != bro_top) {
+                    part = 0;
+                    if (ui_grid) memset(grid_icons, 0, sizeof(grid_icons));
+                    sel_box.h = 0;
+                }
+                bro_top = top; all = false;
+                PT(2, draw_page(part)); fresh = part; part = !part;
             }
-            bro_top = top; all = false;
-            PT(2, grid_page(part)); fresh = part; part = !part;
         }
         if (part) { }
         else if (fresh) {                                                       // new rows: the selected one
             fresh = false;
             rf.sel = rf.old = cur; rf.t = FADE;
-            if (cnt) { PT(4, grid_cell(sel_buf, cur, true)); sel_box = grid_box(cur); } else sel_box.h = 0;
+            if (cnt) { PT(4, draw_item(sel_buf, cur, true)); sel_box = item_box(cur); } else sel_box.h = 0;
         } else if (cnt && (cur != rf.sel || rf.t < FADE)) {
-            if (cur != rf.sel) { grid_cell(sel_buf, cur, true); sel_box = grid_box(cur); }
-            PT(5, fade_go(&rf, cur, grid_box));
+            if (cur != rf.sel) { draw_item(sel_buf, cur, true); sel_box = item_box(cur); }
+            PT(5, fade_go(&rf, cur, item_box));
         }
         if (redraw_tabs && !part) { PT(6, bro_tabs(tab)); redraw_tabs = false; }
         else if (redraw_top && !part && bot_y0 >= bot_y1) {                                    // the top picture follows one frame later
@@ -1259,11 +1408,13 @@ int ui_browse(int what, char *out, int out_n)
                 else ent_path(p, cur);
                 nm = base(p); k = (!star && ent_isdir[cur]) ? 0 : kind_of(nm); fav = fav_find(p) >= 0;
             }
-            PT(3, top_item(star ? "Recent and favorites" : bdir, nm, k, fav, cnt ? grid_icon(cur) : NULL, cnt ? grid_title(cur) : NULL));
+            const char *folder = star ? "Recent and favorites" : bdir;
+            if (ui_grid) { PT(3, top_item(folder, nm, k, fav, cnt ? grid_icon(cur) : NULL, cnt ? grid_title(cur) : NULL)); }
+            else { PT(3, top_list_item(folder, nm, k, fav)); }
             redraw_top = false;
         } else {
             top_tick();
-            if (!part && !fresh && cnt && rf.t == FADE && top_y0 >= top_y1 && bot_y0 >= bot_y1)
+            if (ui_grid && !part && !fresh && cnt && rf.t == FADE && top_y0 >= top_y1 && bot_y0 >= bot_y1)
                 redraw_top |= grid_load_icon(cur);
         }
         ui_idle();
@@ -1273,22 +1424,33 @@ int ui_browse(int what, char *out, int out_n)
         u32 k = kr, d = kd;
         int ocur = cur, otab = tab;
         bool jump = false;
-        if ((k & KEY_UP) && cur >= GRID_COLS) cur -= GRID_COLS;
-        if ((k & KEY_DOWN) && cur + GRID_COLS < cnt) cur += GRID_COLS;
-        if ((k & KEY_LEFT) && cnt) cur = (cur + cnt - 1) % cnt;
-        if ((k & KEY_RIGHT) && cnt) cur = (cur + 1) % cnt;
+        if (ui_grid) {
+            if ((k & KEY_UP) && cur >= GRID_COLS) cur -= GRID_COLS;
+            if ((k & KEY_DOWN) && cur + GRID_COLS < cnt) cur += GRID_COLS;
+            if ((k & KEY_LEFT) && cnt) cur = (cur + cnt - 1) % cnt;
+            if ((k & KEY_RIGHT) && cnt) cur = (cur + 1) % cnt;
+        } else {
+            if ((k & KEY_UP) && cnt) cur = (cur + cnt - 1) % cnt;
+            if ((k & KEY_DOWN) && cnt) cur = (cur + 1) % cnt;
+            if (k & KEY_LEFT) cur = cur > ROWS ? cur - ROWS : 0;
+            if ((k & KEY_RIGHT) && cnt) cur = cur + ROWS < cnt ? cur + ROWS : cnt - 1;
+        }
         if (k & (KEY_L | KEY_R)) { tab = (k & KEY_L) ? (tab ? tab - 1 : ntab - 1) : (tab + 1) % ntab; jump = true; }
         if (d & KEY_TOUCH) {
             touchPosition t; touchRead(&t);
             if (t.py < GRID_Y) {
-                for (int i = 0; i < ntab; i++) if (t.px >= tab_x(i) - (tab_pitch() - 9) / 2 - 1 && t.px < tab_x(i) + 9 + (tab_pitch() - 9) / 2) { tab = i; jump = tab != otab; }
+                int x = t.px - tab_start();
+                if (x >= 0 && x < ntab * tab_pitch()) { tab = x / tab_pitch(); jump = tab != otab; }
+            } else if (!ui_grid) {
+                int r = top + (t.py - ROW_Y) / ROW_H;
+                if (r < cnt && r < top + ROWS && t.px < 250) { if (r == cur) d |= KEY_A; else cur = r; }
             } else if (t.px >= GRID_X && t.px < GRID_X + GRID_COLS * CELL_W && t.py < GRID_Y + GRID_ROWS * CELL_H) {
                 int r = top + (t.py - GRID_Y) / CELL_H * GRID_COLS + (t.px - GRID_X) / CELL_W;
                 if (r < cnt) { if (r == cur) d |= KEY_A; else cur = r; }
             }
         }
-        if (jump) { cur = tab ? tab_first(tab) : 0; top = cur / GRID_COUNT * GRID_COUNT; }
-        else if (!star && cur != ocur && nent) {             // the tab follows the list
+        if (jump) { cur = tab ? tab_first(tab) : 0; top = ui_grid ? cur / GRID_COUNT * GRID_COUNT : cur > 2 ? cur - 2 : 0; }
+        else if (!star && cur != ocur && nent) {             // the tab follows the selection
             tab = tab_of(cur);
         }
         star = tab == 0; cnt = star ? star_n() : nent;

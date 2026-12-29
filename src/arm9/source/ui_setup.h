@@ -351,16 +351,17 @@ __attribute__((noinline, section(".latez"))) int ui_settings(ui_setting_t *it, i
         row_t r[10]; memset(r, 0, sizeof(r));
         for (int i = 0; i < n; i++) { snprintf(r[i].label, 34, "%s", it[i].label); snprintf(r[i].val, 36, "%s", it[i].suffix); r[i].num = it[i].val; r[i].min = it[i].min; r[i].max = it[i].max; r[i].step = it[i].step; r[i].apply = it[i].apply; }
         static const char *const dk[] = { "Off", "On", "At night" };
-        const char *const lb[6] = { "Dark mode", "Wi-Fi", "Region", "Look for updates", "Crash reports", "SD card test" }, *const vl[6] = { dk[ui_dark % 3], net_ui_ssid(), clock_zones[clock_zone()].name, upd_off ? "Off" : "On", rep_on == 1 ? "On" : "Off", "Start" };
-        for (int i = 0; i < 6; i++) { snprintf(r[n + i].label, 34, "%s", lb[i]); snprintf(r[n + i].val, 36, "%s", vl[i]); }
-        int cnt = n + 6, i = list_run("Settings", "LEFT / RIGHT: change    A: open    B: back", r, &cnt, sel, NULL);
+        const char *const lb[7] = { "Dark mode", "Game view", "Wi-Fi", "Region", "Look for updates", "Crash reports", "SD card test" }, *const vl[7] = { dk[ui_dark % 3], ui_grid ? "Grid" : "List", net_ui_ssid(), clock_zones[clock_zone()].name, upd_off ? "Off" : "On", rep_on == 1 ? "On" : "Off", "Start" };
+        for (int i = 0; i < 7; i++) { snprintf(r[n + i].label, 34, "%s", lb[i]); snprintf(r[n + i].val, 36, "%s", vl[i]); }
+        int cnt = n + 7, i = list_run("Settings", "LEFT / RIGHT: change    A: open    B: back", r, &cnt, sel, NULL);
         if (i < 0) return i == -2 ? UI_POLL : UI_BACK;
         sel = i;
         i -= n;
         if (!i) { ui_dark = (ui_dark + 1) % 3; ui_video(); top_home(); continue; }
-        if (i == 3) { upd_off = !upd_off; continue; }
-        if (i == 4) { rep_set(rep_on == 1 ? 2 : 1); continue; }
-        if ((i == 1 ? wifi_run() : i == 2 ? region_run() : sdtest_run()) == -2) return UI_POLL;
+        if (i == 1) { ui_grid = !ui_grid; continue; }
+        if (i == 4) { upd_off = !upd_off; continue; }
+        if (i == 5) { rep_set(rep_on == 1 ? 2 : 1); continue; }
+        if ((i == 2 ? wifi_run() : i == 3 ? region_run() : sdtest_run()) == -2) return UI_POLL;
     }
 }
 
