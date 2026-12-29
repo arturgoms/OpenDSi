@@ -628,7 +628,7 @@ static void top_intro(u16 *fb, int f)
 }
 
 // Top for the browser: the item's tile, its name, the folder.
-static int ti_look = -1; static char ti_dir[64];   // what the top picture of the browser shows (-1: something else)
+static int ti_look = -1;   // -1: no browser item has been drawn
 #define TOP_H 22                        // status strips: rows 0-21 and 168-191
 static void top_status(bool browse)     // the corners only
 {
@@ -645,7 +645,6 @@ static void top_tick(void)              // once per picture: battery, SD card or
     if (!(++tt_n & 15)) { net_look(s); n |= strcmp(s, st_net) != 0; }
     if (n || sd_new) { sd_new = false; PT(8, top_status(st_browse)); }
 }
-#define NAME_Y 116                      // the name: rows 116-159
 static void draw_rom_icon(u16 *fb, const u16 *pixels, int x, int y)
 {
     for (int row = 0; row < ROM_ICON_SIZE; row++)
@@ -654,39 +653,67 @@ static void draw_rom_icon(u16 *fb, const u16 *pixels, int x, int y)
             if (color) fb[(y + row) * 256 + x + col] = color;
         }
 }
-static void top_item(const char *folder, const char *name, int kind, bool fav, const u16 *icon)     // rows 22-167
+// The banner carries several display lines, often ending in the publisher's name.
+// Keep them in order; the format does not have a separate publisher field.
+static void top_banner_text(u16 *fb, const char *title)
+{
+    const int x = 61, width = 181, line_h = 15;
+    char text[260];
+    snprintf(text, sizeof(text), "%s", title);
+    char *line = text;
+    for (int row = 0; line && row < 4; row++) {
+        char *next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        const ui_font_t *font = text_w(&ui_font_s, line) <= width ? &ui_font_s : &ui_font_xs;
+        char shown[ROM_TITLE_SIZE + 4];
+        snprintf(shown, sizeof(shown), "%.128s", line);
+        fit(font, shown, width);
+        draw_text(fb, font, x, cap_y(font, 76 + row * line_h, line_h), shown, row ? C_SOFT : C_TEXT, 31);
+        line = next;
+    }
+}
+
+static void top_item(const char *folder, const char *name, int kind, bool fav, const u16 *icon, const char *banner_title)
 {
     u16 *fb = top_buf;
-    char s[64];
-    snprintf(s, sizeof(s), "%.60s", folder);
-    int look = !name ? 0 : 1 + kind * 2 + fav;
-    if (icon || look != ti_look || strcmp(s, ti_dir)) {            // folder and icon: seldom new
-        ti_look = icon ? -1 : look; snprintf(ti_dir, sizeof(ti_dir), "%s", s);
-        memcpy(fb + TOP_H * 256, bg_top + TOP_H * 256, (NAME_Y - TOP_H) * 512);
-        top_rows(TOP_H, NAME_Y);
-        fit(&ui_font_s, s, 230);
-        draw_text(fb, &ui_font_s, 128 - text_w(&ui_font_s, s) / 2, cap_y(&ui_font_s, 24, 12), s, C_GRAY, 31);
-        if (name) {
-            card(fb, 92, 44, 72, 64, 14, true);
-            if (icon) draw_rom_icon(fb, icon, 112, 60);
-            else draw_tint(fb, kind == 1 ? &ui_icon_nds : kind == 2 ? &ui_icon_gba : &ui_icon_sd, 102, 52, C_WHITE, 31);
-            if (fav) { rfill(fb, 153, 38, 18, 18, 9, C_CARD, 31); draw_img(fb, &ui_star, 156, 41, 31); }
-        }
-    }
-    memcpy(fb + NAME_Y * 256, bg_top + NAME_Y * 256, 44 * 512);
-    top_rows(NAME_Y, NAME_Y + 44);
+    char path[64];
+    snprintf(path, sizeof(path), "%.60s", folder);
+    memcpy(fb + TOP_H * 256, bg_top + TOP_H * 256, (168 - TOP_H) * 512);
+    ti_look = 0;
+    top_rows(TOP_H, 168);
+    fit(&ui_font_s, path, 230);
+    text_mid(fb, &ui_font_s, 128, 24, 14, path, C_GRAY);
     if (!name) return;
-    char a[128], b[128] = "";
-    snprintf(a, sizeof(a), "%s", name);
-    char *dot = strrchr(a, '.'); if (dot && kind) *dot = 0;
-    if (text_w(&ui_font_m, a) > 236) {                     // two lines: split at a space
-        int cut = (int)strlen(a) - 1;
-        while (cut > 0) { if (a[cut] == ' ') { a[cut] = 0; int w = text_w(&ui_font_m, a); a[cut] = ' '; if (w <= 236) break; } cut--; }
-        if (cut > 0) { snprintf(b, sizeof(b), "%s", a + cut + 1); a[cut] = 0; }
-        fit(&ui_font_m, a, 236); fit(&ui_font_m, b, 236);
+
+    // A compact game banner near the lower edge of the upper display.
+    card(fb, 8, 68, 240, 94, 8, false);
+    rfill(fb, 14, 78, 40, 40, 5, C_PALE, 31);
+    if (icon) draw_rom_icon(fb, icon, 18, 82);
+    else text_mid(fb, &ui_font_xs, 34, 78, 40, kind == 1 ? "NDS" : kind == 2 ? "GBA" : "DIR", C_TEXT);
+    if (fav) draw_img(fb, &ui_star, 28, 124, 31);
+
+    char filename[260];
+    snprintf(filename, sizeof(filename), "%s", name);
+    fit(&ui_font_xs, filename, 222);
+    if (banner_title && banner_title[0] && banner_title[0] != '\n') top_banner_text(fb, banner_title);
+    else {
+        char title[260];
+        snprintf(title, sizeof(title), "%.127s", name);
+        char *dot = strrchr(title, '.'); if (dot && kind) *dot = 0;
+        if (text_w(&ui_font_s, title) > 181) {
+            int cut = (int)strlen(title) - 1;
+            while (cut > 0) {
+                if (title[cut] == ' ') { title[cut] = 0; int w = text_w(&ui_font_s, title); title[cut] = ' '; if (w <= 181) break; }
+                cut--;
+            }
+            if (cut > 0) title[cut] = '\n';
+        }
+        if (banner_title && banner_title[0] == '\n')
+            snprintf(title + strlen(title), sizeof(title) - strlen(title), "%s", banner_title);
+        top_banner_text(fb, title);
     }
-    text_mid(fb, &ui_font_m, 128, 120, 16, a, C_TEXT);
-    if (b[0]) text_mid(fb, &ui_font_m, 128, 140, 16, b, C_TEXT);
+    rfill(fb, 16, 141, 224, 1, 0, C_LINE, 31);
+    draw_text(fb, &ui_font_xs, 17, cap_y(&ui_font_xs, 144, 13), filename, C_GRAY, 31);
 }
 static void top_home(void) { memcpy(top_buf, home_top, 256 * 192 * 2); top_status(false); ti_look = -1; }
 
@@ -1082,11 +1109,16 @@ static const char *star_path(int i) { return i < nrec ? recs[i] : favs[i - nrec]
 static int tab_pitch(void) { int p = 216 / ntab; return p > 16 ? 16 : p; }
 static int tab_x(int t) { int p = tab_pitch(); return 21 + (216 - ntab * p) / 2 + t * p + (p - 9) / 2; }
 static int bro_top, bro_cnt; static bool bro_star;
-static struct { bool checked, valid; u16 pixels[ROM_ICON_SIZE * ROM_ICON_SIZE]; } grid_icons[GRID_COUNT];
+static struct { bool checked, valid; u16 pixels[ROM_ICON_SIZE * ROM_ICON_SIZE]; char title[ROM_TITLE_SIZE]; } grid_icons[GRID_COUNT];
 static box_t grid_box(int i)
 {
     int slot = i - bro_top;
     return (box_t){ GRID_X + slot % GRID_COLS * CELL_W, GRID_Y + slot / GRID_COLS * CELL_H, CELL_W, CELL_H };
+}
+static const char *grid_title(int i)
+{
+    int slot = i - bro_top;
+    return slot >= 0 && slot < GRID_COUNT && grid_icons[slot].valid ? grid_icons[slot].title : NULL;
 }
 static const u16 *grid_icon(int i)
 {
@@ -1161,7 +1193,7 @@ static bool grid_load_icon(int selected)
         if (bro_star) snprintf(path, sizeof(path), "%s", star_path(i));
         else ent_path(path, i);
         if (kind_of(path) != 1) continue;
-        grid_icons[slot].valid = rom_icon_read(path, grid_icons[slot].pixels);
+        grid_icons[slot].valid = rom_banner_read(path, grid_icons[slot].pixels, grid_icons[slot].title);
         if (grid_icons[slot].valid) {
             grid_cell(bot_buf, i, false);
             if (i == selected) grid_cell(sel_buf, i, true);
@@ -1227,7 +1259,7 @@ int ui_browse(int what, char *out, int out_n)
                 else ent_path(p, cur);
                 nm = base(p); k = (!star && ent_isdir[cur]) ? 0 : kind_of(nm); fav = fav_find(p) >= 0;
             }
-            PT(3, top_item(star ? "Recent and favorites" : bdir, nm, k, fav, cnt ? grid_icon(cur) : NULL));
+            PT(3, top_item(star ? "Recent and favorites" : bdir, nm, k, fav, cnt ? grid_icon(cur) : NULL, cnt ? grid_title(cur) : NULL));
             redraw_top = false;
         } else {
             top_tick();
