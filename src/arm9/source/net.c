@@ -518,7 +518,7 @@ static bool scan_pending(void)
         scan_start_ms = now;
         BOOTLOG("NET", "state=scan_ready ms=%lu", (unsigned long)(now - radio_t0));
         net_radio_note("scan_ready");
-    } else if (now - radio_t0 >= 12000) {
+    } else if (now - radio_t0 >= (radio_rst == RADIO_STARTING ? 6000u : 12000u)) {
         BOOTLOG("NET", "state=scan_restart_timeout phase=%d mode=%u", radio_rst, *WifiData);
         net_radio_note("scan_restart_timeout");
         radio_rst = RADIO_READY;
@@ -718,7 +718,7 @@ void net_radio_note(const char *why)
     DC_InvalidateRange((void *)b, 64);
     BOOTLOG("NET", "radio at=%s stops=%lx credits=%lx used=%lu waits=%lu full_lost=%lx reports=%lu longest=%lu dma=%lu", why, (unsigned long)b[0], (unsigned long)b[1],
             (unsigned long)b[2], (unsigned long)b[3], (unsigned long)b[4], (unsigned long)b[5], (unsigned long)b[6], (unsigned long)b[7]);
-    BOOTLOG("NET_RADIO", "at=%s stage=%lu chip=%08lx reset=%08lx clock_gpio=%08lx mailbox=%08lx cmd=%08lx", why,
+    BOOTLOG("NET_RADIO", "at=%s stage=%lu chip=%08lx reset=%08lx startup=%08lx mailbox=%08lx cmd=%08lx", why,
             (unsigned long)b[8], (unsigned long)b[13], (unsigned long)b[12], (unsigned long)b[14], (unsigned long)b[15], (unsigned long)b[9]);
 }
 static void net_retry(const char *why)

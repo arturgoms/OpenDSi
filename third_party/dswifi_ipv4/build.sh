@@ -4,6 +4,7 @@
 # - lock_race.patch: a lock of the two processors could stay locked for ever.
 # - wifi_scan_reentry.patch: clear stale scan completion state for the reference ARM7 driver.
 # - wifi_start_recovery.patch: preserve firmware readiness events and allow retrying a failed startup.
+# - wifi_start_poll.patch: poll the initial firmware handshake and retry failed AR6013 startup at a lower SDIO clock.
 # The reference ARM7 driver works on the DSi XL AR6013. The hardened ARM7
 # driver is retained as an opt-in build for investigating SDIO/SD concurrency.
 # Set WIFI_HARDENED_ARM7=1 to apply the following additional patches:
@@ -28,6 +29,7 @@ if [ "${WIFI_HARDENED_ARM7:-0}" = 1 ]; then
 else
     git apply "$HERE/wifi_scan_reentry.patch"
     git apply "$HERE/wifi_start_recovery.patch"
+    git apply "$HERE/wifi_start_poll.patch"
 fi
 make -f Makefile.arm9 -j8 ENABLE_LWIP=1
 make -f Makefile.arm7 -j8
