@@ -79,6 +79,57 @@ COLD bool activity_begin_slot(const char *self_path)
         snprintf((char *)r.reserved, sizeof(r.reserved), "sdmc:%s", self_path);
     return write_pending(&r);
 }
+// Slot-1 is one activity entry. Retain the icon of its last recorded session.
+#define SLOT_ART "/OpenDSi/activity-slot1.icon"
+#define SLOT_ART_PENDING "/OpenDSi/activity-slot1.pending"
+#define SLOT_ART_MAGIC 0x31494341u
+
+typedef struct {
+    uint32_t magic, id, started;
+    uint16_t pixels[1024];
+} slot_art_t;
+static slot_art_t cached_art;
+
+COLD static bool slot_art_read(const char *path, slot_art_t *art)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    bool ok = fread(art, sizeof(*art), 1, f) == 1 && art->magic == SLOT_ART_MAGIC;
+    fclose(f);
+    return ok;
+}
+
+COLD static bool slot_art_write(const char *path, const slot_art_t *art)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    bool ok = fwrite(art, sizeof(*art), 1, f) == 1 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f)) ok = false;
+    return ok;
+}
+
+COLD bool activity_slot_icon_stage(const uint16_t pixels[1024])
+{
+    activity_record_t r;
+    if (!activity_pending(&r) || r.kind != ACT_SLOT) return false;
+    cached_art.magic = SLOT_ART_MAGIC; cached_art.id = r.id; cached_art.started = r.started;
+    memcpy(cached_art.pixels, pixels, sizeof(cached_art.pixels));
+    return slot_art_write(SLOT_ART_PENDING, &cached_art);
+}
+
+COLD bool activity_slot_icon_read(uint16_t pixels[1024])
+{
+    if (!slot_art_read(SLOT_ART, &cached_art)) return false;
+    memcpy(pixels, cached_art.pixels, sizeof(cached_art.pixels));
+    return true;
+}
+
+COLD static void slot_art_commit(const activity_record_t *r)
+{
+    if (r->kind == ACT_SLOT && slot_art_read(SLOT_ART_PENDING, &cached_art) && cached_art.id == r->id && cached_art.started == r->started && slot_art_write(SLOT_ART, &cached_art))
+        remove(SLOT_ART_PENDING);
+}
+
 COLD void activity_cancel(void)
 {
     if (active) remove(ACTIVITY_PENDING);
@@ -87,6 +138,7 @@ COLD void activity_cancel(void)
 COLD static bool commit(activity_record_t *r)
 {
     if (!append_record(r)) return false;
+    slot_art_commit(r);
     BOOTLOG("ACTIVITY", "kind=%lu state=%lu start=%lu seconds=%lu path=%s", (unsigned long)r->kind, (unsigned long)r->state, (unsigned long)r->started, (unsigned long)r->seconds, r->path);
     remove(ACTIVITY_PENDING);
     active = false;
@@ -113,7 +165,7 @@ COLD void activity_recover(void)
     activity_record_t r;
     if (!activity_pending(&r)) return;
     if (r.state != ACT_PENDING) commit(&r);
-    else remove(ACTIVITY_PENDING);
+    else { remove(ACTIVITY_PENDING); if (r.kind == ACT_SLOT) remove(SLOT_ART_PENDING); }
 }
 COLD uint32_t activity_nds_begin(const char *path, bool card_engine, void *buffer)
 {

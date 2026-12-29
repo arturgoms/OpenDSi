@@ -10,6 +10,8 @@ extern bool activity_track_nds;
 // Pending record survives a power cycle. The card engine updates its sector.
 bool activity_begin(unsigned kind, const char *path, const char *title);
 bool activity_begin_slot(const char *self_path);
+bool activity_slot_icon_stage(const uint16_t pixels[1024]);
+bool activity_slot_icon_read(uint16_t pixels[1024]);
 void activity_finish(uint32_t seconds);
 void activity_checkpoint(uint32_t seconds);
 void activity_cancel(void);

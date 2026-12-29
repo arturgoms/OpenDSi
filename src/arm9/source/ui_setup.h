@@ -484,7 +484,10 @@ __attribute__((noinline, section(".latez"))) static int ui_slot1(void)
         const char *const l[] = { "Slot-1 launcher missing.", "Install slot1launch.dsi on the SD." };
         return ask("Slot-1", l, 2, "OK", NULL) == -2 ? -2 : 0;
     }
-    if (experiment && slot1_present()) activity_begin_slot(self_path);
+    if (experiment && slot1_present()) {
+        home_slot_refresh();
+        if (activity_begin_slot(self_path) && slot_state == 2) activity_slot_icon_stage(slot_pixels);
+    }
     upd_stop();
     net_shutdown();
     BOOTLOG("SLOT1", "loader=%s", path);
