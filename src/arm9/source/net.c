@@ -1013,6 +1013,24 @@ void net_shutdown(void)
         BOOTLOG("NET", "state=shutdown");
     }
 }
+// Updates are requested after the home screen may have parked the radio.
+__attribute__((noinline, section(".latez"))) bool net_update_wake(void)
+{
+    if (!cfg_wifi_on && !net_dev()) return false;
+    if (net_online()) return true;
+    if (!radio_init()) return false;
+    if (paused) {
+        Wifi_EnableWifi();
+        paused = false;
+        st = NS_OFF;
+        BOOTLOG("NET", "state=resumed_for_update");
+    }
+    if (net_off_or_failed()) {
+        assoc_fails = scan_fails = 0;
+        net_begin_scan();
+    }
+    return true;
+}
 // The upload mode starts / ends. The radio can be off (net_user_idle): then it joins the network again.
 bool net_serve(bool on)                 // false: the radio did not start
 {

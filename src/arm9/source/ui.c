@@ -1073,7 +1073,7 @@ int ui_home(bool intro)
         if (tick % 30 == 15) { char c[32]; clock_text(c, sizeof(c)); if (strcmp(c, clk)) PT(9, home_clock()); }   // the minute changed
         top_tick();
         static int still; still = keysHeld() ? 0 : still + 1;
-        if (still == 90) net_user_idle();
+        if (still == 90 && !upd_busy()) net_user_idle();
         if (still > 200) still = 0;
         ui_idle();
         if (polled) return UI_POLL;

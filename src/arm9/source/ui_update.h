@@ -12,17 +12,22 @@ static void upd_page(const char *l)
 }
 static int ui_update(bool test)                                          // -2: work for the caller, else 0
 {
-    static const char *const why[] = { "", "No connection. Try again later.", "No connection. Try again later.", "The file is not there. Try again later.", "The SD card did not take the file.", "The file is damaged. Try again.", "The update signature is invalid.", "You stopped it." };
+    static const char *const why[] = { "", "No Wi-Fi connection. Try again.", "HTTPS connection failed.", "The file is not there. Try again later.", "The SD card did not take the file.", "The file is damaged. Try again.", "The update signature is invalid.", "You stopped it." };
     char a[48], b[48]; const char *l[] = { a, b, "Your games and saves stay." };
     snprintf(a, sizeof(a), "Version %s is available.", upd_ver); snprintf(b, sizeof(b), "You have version %s.", OPENUI_VERSION);
     if (!test) { int r = ask("Update", l, 3, "Update now", "Later"); if (r) return r == -2 ? -2 : 0; }
     snprintf(a, sizeof(a), "Loading version %s...", upd_ver);
-    upd_page(a); u_button("Cancel"); upd_install();
-    for (int was = -1, st = UPS_LOAD; upd_state != UPS_DONE && upd_state != UPS_FAIL;) {
+    upd_page("Connecting to Wi-Fi..."); u_button("Cancel"); upd_install();
+    for (int was = -1, st = UPS_CONNECT; upd_state != UPS_DONE && upd_state != UPS_FAIL;) {
         for (int i = 0; i < 8; i++) cothread_yield();
         vb_wait(); top_tick(); crash_poll(); keys_read();
-        if (st == UPS_LOAD && u_pressed()) { upd_stop(); continue; }
-        if (upd_state != st) { st = upd_state; if (st == UPS_CHECK) { upd_page("Checking the file..."); was = -1; } }
+        if ((st == UPS_CONNECT || st == UPS_LOAD) && u_pressed()) { upd_stop(); continue; }
+        if (upd_state != st) {
+            st = upd_state;
+            if (st == UPS_LOAD) { upd_page(a); u_button("Cancel"); was = -1; }
+            if (st == UPS_CHECK) { upd_page("Checking the file..."); was = -1; }
+        }
+        if (st == UPS_CONNECT) continue;
         int p = st == UPS_CHECK ? 180 : upd_size ? (int)(upd_got / 256 * 180 / (upd_size / 256 + 1)) : 0;
         if (p != was) { was = p; rfill(bot_buf, 38, 84, 180, 10, 5, C_PALE, 31); if (p > 9) rfill(bot_buf, 38, 84, p, 10, 5, C_CYAN, 31); bot_rows(82, 96); }
     }
