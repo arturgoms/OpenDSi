@@ -304,10 +304,16 @@ ACT_UI_FN static int ui_activity(void)
         }
         ui_idle(); vb_wait(); keys_read();
         if (polled) { result = UI_POLL; break; }
-        if (kd & KEY_B) break;
         touchPosition t = {0};
         bool touch = (kd & KEY_TOUCH) != 0;
         if (touch) touchRead(&t);
+        bool back = (kd & KEY_B) || (touch && mode && t.py >= 165 && t.px < (mode == 1 ? 61 : 125));
+        if (back) {
+            if (!mode) break;
+            menu = mode == 1 ? 2 : 1;
+            mode = 0; redraw = true;
+            continue;
+        }
         if (!mode) {
             if ((kr & KEY_LEFT) && menu) { menu--; redraw = true; }
             if ((kr & KEY_RIGHT) && menu < 2) { menu++; redraw = true; }
@@ -323,13 +329,11 @@ ACT_UI_FN static int ui_activity(void)
                 if (row < (int)library.count) cursor = row;
             }
             if (prev != cursor) redraw = true;
-            if (touch && t.py >= 165 && t.px < 61) break;
             if ((kd & KEY_Y) || (touch && t.py >= 165 && t.px >= 64 && t.px < 169)) {
                 order = (order + 1) % ACT_ORDER_COUNT; activity_view_sort(&library, order); cursor = scroll = 0; redraw = true;
             }
             if ((kd & KEY_X) || (touch && t.py >= 165 && t.px >= 172)) { mode = 2; redraw = true; }
         } else {
-            if (touch && t.py >= 165 && t.px < 125) break;
             if ((kd & KEY_X) || (touch && t.py >= 165 && t.px >= 131)) { mode = 1; redraw = true; continue; }
             uint32_t old_day = day;
             int prev = dc;
