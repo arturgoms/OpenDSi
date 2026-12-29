@@ -1,0 +1,120 @@
+#include "activity_view.h"
+#include "activity.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#ifdef __arm__
+#define COLD __attribute__((noinline, section(".latez")))
+#else
+#define COLD
+#endif
+
+COLD void activity_view_free(activity_view_t *view)
+{
+    free(view->games);
+    memset(view, 0, sizeof(*view));
+}
+
+COLD static activity_game_t *find_game(activity_view_t *view, const activity_record_t *r)
+{
+    for (size_t i = 0; i < view->count; i++) {
+        activity_game_t *g = view->games + i;
+        if (g->kind == r->kind && !strcmp(g->path, r->path)) return g;
+    }
+    if (view->count == view->capacity) {
+        size_t cap = view->capacity ? view->capacity * 2 : 16;
+        if (cap > SIZE_MAX / sizeof(*view->games)) { view->partial = true; return NULL; }
+        activity_game_t *next = realloc(view->games, cap * sizeof(*next));
+        if (!next) { view->partial = true; return NULL; }
+        view->games = next;
+        view->capacity = cap;
+    }
+    activity_game_t *g = view->games + view->count++;
+    memset(g, 0, sizeof(*g));
+    g->kind = r->kind;
+    snprintf(g->path, sizeof(g->path), "%s", r->path);
+    snprintf(g->title, sizeof(g->title), "%s", r->title);
+    g->first = r->started;
+    return g;
+}
+
+// Allocate sessions spanning midnight to each date by actual overlap.
+COLD static uint32_t overlap(const activity_record_t *r, uint32_t day)
+{
+    uint64_t end = (uint64_t)r->started + r->seconds;
+    uint64_t from = r->started > day ? r->started : day;
+    uint64_t until = end < (uint64_t)day + ACT_DAY_SECONDS ? end : (uint64_t)day + ACT_DAY_SECONDS;
+    return until > from ? (uint32_t)(until - from) : 0;
+}
+
+COLD void activity_view_load(activity_view_t *view, uint32_t day)
+{
+    activity_view_free(view);
+    FILE *f = fopen(ACTIVITY_LOG, "rb");
+    if (!f) return;
+    static activity_record_t r, previous;
+    bool have_previous = false;
+    uint32_t first_day = day >= (ACT_GRAPH_DAYS - 1) * ACT_DAY_SECONDS ? day - (ACT_GRAPH_DAYS - 1) * ACT_DAY_SECONDS : 0;
+    while (fread(&r, sizeof(r), 1, f) == 1) {
+        if (!activity_valid(&r) || r.state == ACT_PENDING) continue;
+        if (have_previous && previous.id == r.id && previous.started == r.started && !strcmp(previous.path, r.path)) continue;
+        previous = r;
+        have_previous = true;
+        uint32_t seconds = day ? overlap(&r, day) : r.seconds;
+        if (day) {
+            for (unsigned i = 0; i < ACT_GRAPH_DAYS; i++) view->graph[i] += overlap(&r, first_day + i * ACT_DAY_SECONDS);
+            // A session lasting less than one measured second still counts as a launch.
+            if (!seconds && (r.seconds || r.started / ACT_DAY_SECONDS != day / ACT_DAY_SECONDS)) continue;
+        }
+        view->total += seconds;
+        activity_game_t *g = find_game(view, &r);
+        if (!g) continue;
+        g->total += seconds;
+        g->plays++;
+        if (r.started < g->first) g->first = r.started;
+        uint64_t end = (uint64_t)r.started + r.seconds;
+        uint32_t last = end > UINT32_MAX ? UINT32_MAX : (uint32_t)end;
+        if (last > g->last) g->last = last;
+        if (!g->title[0] && r.title[0]) snprintf(g->title, sizeof(g->title), "%s", r.title);
+    }
+    fclose(f);
+}
+
+static int current_order;
+COLD static const char *game_name(const activity_game_t *g)
+{
+    if (g->title[0]) return g->title;
+    const char *name = strrchr(g->path, '/');
+    return name ? name + 1 : g->path;
+}
+
+COLD static int compare_games(const void *pa, const void *pb)
+{
+    const activity_game_t *a = pa, *b = pb;
+    uint64_t x = a->total, y = b->total;
+    switch (current_order) {
+    case ACT_ORDER_LAST: x = a->last; y = b->last; break;
+    case ACT_ORDER_PLAYS: x = a->plays; y = b->plays; break;
+    case ACT_ORDER_AVERAGE: x = a->plays ? a->total / a->plays : 0; y = b->plays ? b->total / b->plays : 0; break;
+    case ACT_ORDER_FIRST: x = b->first; y = a->first; break;
+    case ACT_ORDER_NAME: x = y = 0; break;
+    default: break;
+    }
+    if (x != y) return x > y ? -1 : 1;
+    int cmp = strcasecmp(game_name(a), game_name(b));
+    return cmp ? cmp : strcmp(a->path, b->path);
+}
+
+COLD void activity_view_sort(activity_view_t *view, int order)
+{
+    current_order = order;
+    if (view->count > 1) qsort(view->games, view->count, sizeof(*view->games), compare_games);
+}
+
+COLD const char *activity_order_name(int order)
+{
+    static const char *const names[] = {"By play time", "By last played", "By times played", "By average time", "By first played", "By name"};
+    return names[order >= 0 && order < ACT_ORDER_COUNT ? order : 0];
+}

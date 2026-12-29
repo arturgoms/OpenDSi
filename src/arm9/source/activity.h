@@ -2,7 +2,9 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include "../../common/activity_record.h"
+#ifndef ACTIVITY_LOG
 #define ACTIVITY_LOG "/OpenDSi/activity.v1"
+#endif
 #define ACTIVITY_PENDING "/OpenDSi/activity.pending"
 extern bool activity_track_nds;
 // Pending record survives a power cycle. The card engine updates its sector.

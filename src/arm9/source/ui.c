@@ -22,6 +22,7 @@
 #include "rom_icon.h"
 #include "slot1.h"
 #include "activity.h"
+#include "activity_view.h"
 #include "net.h"
 #include "crash.h"
 #include "telemetry.h"
@@ -919,9 +920,9 @@ static void jingle(void)
 
 // ------------------------------------------------------------- home ----
 static const char *const tile_name[3] = { "NDS", "GBA", "SD CARD" };
-#define HN 7                            // three tiles, Upload, Settings, the update (only when there is one)
+#define HN 8                            // four game tiles, Upload, Activity, Settings, update
 static bool home_new;                   // the update button is shown
-static box_t home_box(int i) { return i == 5 ? (box_t){ 217, 3, 32, 25 } : (i < 3 || i == 6) ? (box_t){ 5 + (i == 6 ? 2 : i == 2 ? 3 : i) * 62, 30, 60, 98 } : (box_t){ i == 3 ? 8 : 131, 138, 117, 34 }; }
+static box_t home_box(int i) { return i == 5 ? (box_t){ 217, 3, 32, 25 } : (i < 3 || i == 6) ? (box_t){ 5 + (i == 6 ? 2 : i == 2 ? 3 : i) * 62, 30, 60, 98 } : (box_t){ i == 3 ? 8 : i == 7 ? 90 : 172, 138, 76, 34 }; }
 static char clk[32];
 static int slot_state = -1; // unknown, empty, present without banner, banner available
 static u16 slot_pixels[ROM_ICON_SIZE * ROM_ICON_SIZE];
@@ -948,10 +949,10 @@ __attribute__((noinline, section(".latez"))) static void home_item(u16 *fb, int 
             text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 79, 12, label, tc);
         } else pixel_center(fb, b.x + b.w / 2, b.y + 73, tile_name[i], 2, tc);
     } else {
-        const char *title = i == 3 ? "UPLOAD" : "SETTINGS";
+        const char *title = i == 3 ? "UPLOAD" : i == 7 ? "ACTIVITY" : "SETTINGS";
         int width = 16 + 7 + pixel_width(title, 1);
         int x = b.x + (b.w - width) / 2;
-        pixel_symbol(fb, i, x, b.y + 9, 1, ic);
+        pixel_symbol(fb, i == 7 ? 8 : i, x, b.y + 9, 1, ic);
         pixel_text(fb, x + 23, b.y + 14, title, 1, tc, false);
     }
 }
@@ -1018,9 +1019,31 @@ static int home_touch(void)
     return -1;
 }
 
+__attribute__((noinline, section(".latez"))) static int home_navigate(int s, u32 k, int *was)
+{
+    int n = s;
+    bool tile = s < 3 || s == 6;
+    if (tile) {
+        static const int left[] = { 2, 0, 6, 0, 0, 0, 1 };
+        static const int right[] = { 1, 6, 0, 0, 0, 0, 2 };
+        if (k & KEY_LEFT) n = left[s];
+        if (k & KEY_RIGHT) n = right[s];
+        if (k & KEY_UP && home_new) n = 5;
+        if (k & KEY_DOWN) { *was = s; n = s == 0 ? 3 : s == 2 ? 4 : 7; }
+    } else if (s == 5) {
+        if (k & (KEY_DOWN | KEY_LEFT)) n = 2;
+    } else {
+        if (k & KEY_LEFT) n = s == 4 ? 7 : 3;
+        if (k & KEY_RIGHT) n = s == 3 ? 7 : 4;
+        if (k & KEY_UP) n = s == 3 ? 0 : s == 4 ? 2 : *was == 6 ? 6 : 1;
+    }
+    return n;
+}
+
 static char self_path[200];
 static int ui_update(bool test);
 static int ui_slot1(void);
+static int ui_activity(void);
 static int ui_check_updates(void);
 static bool setup_needed(void);
 static void pre_begin(void);
@@ -1094,26 +1117,13 @@ int ui_home(bool intro)
         keys_read();
         u32 k = kd;
         int s = fd.sel, n = s;
-        bool tile = s < 3 || s == 6;
-        if (tile) {
-            static const int left[] = { 2, 0, 6, 0, 0, 0, 1 };
-            static const int right[] = { 1, 6, 0, 0, 0, 0, 2 };
-            if (k & KEY_LEFT) n = left[s];
-            if (k & KEY_RIGHT) n = right[s];
-            if (k & KEY_UP && home_new) n = 5;
-            if (k & KEY_DOWN) { was = s; n = s < 2 ? 3 : 4; }
-        } else if (s == 5) {
-            if (k & (KEY_DOWN | KEY_LEFT)) n = 2;
-        } else {
-            if (k & KEY_LEFT) n = 3;
-            if (k & KEY_RIGHT) n = 4;
-            if (k & KEY_UP) n = (was < 2 ? 3 : 4) == s ? was : s == 3 ? 0 : 2;
-        }
+        n = home_navigate(s, k, &was);
         int hit = (k & KEY_TOUCH) ? home_touch() : -1;
         if (hit >= 0) n = hit;
         home_sel(n); sel_box = home_box(n);
         PT(7, fade_go(&fd, n, home_box));
         if (hit >= 0 || (k & KEY_A)) { while (fd.t < FADE) { vb_wait(); fade_go(&fd, n, home_box); }
+            if (n == 7) { if (ui_activity() == UI_POLL) return UI_POLL; fd.sel = fd.old = 7; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(7); top_home(); continue; }
             if (n == 6) { if (ui_slot1() == -2) return UI_POLL; fd.sel = fd.old = 6; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(6); home_slot_top(6); continue; }
             if (n == 5) { if (ui_update(false) == -2) return UI_POLL; fd.sel = fd.old = 0; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(0); top_home(); continue; }
             return n == 3 ? UI_UPLOAD : n == 4 ? UI_SETTINGS : n; }   // one touch opens
@@ -1675,3 +1685,5 @@ int ui_browse(int what, char *out, int out_n)
 #include "ui_setup.h"
 #include "ui_upload.h"
 #include "ui_update.h"
+
+#include "ui_activity.h"
