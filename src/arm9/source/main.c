@@ -12,6 +12,7 @@
 
 #include "activity.h"
 #include "../../common/odsi_shared.h"
+#include "../../common/openui_version.h"
 #include "crash.h"
 #include "gba.h"
 #include "gba_run.h"
@@ -1565,7 +1566,7 @@ int main(int argc, char **argv)
     nds_check_last_session();   // must run before the new BOOT line
     tm_rotate_logs();
     BOOTLOG("BOOT", "version=%s mode=%s sd=%d sd_init_ms=%lu arm9_scfg_ext=%08lx",
-            ODSI_VERSION, isDSiMode() ? "DSi" : "DS", sd, (unsigned long)fat_ms,
+            OPENUI_VERSION, isDSiMode() ? "DSi" : "DS", sd, (unsigned long)fat_ms,
             (unsigned long)(isDSiMode() ? REG_SCFG_EXT : 0));
     ui_self(argc, argv);
     BOOTLOG("CP15", "c1=%08lx (bit 14: round-robin cache replacement)", (unsigned long)boot_c1);
@@ -1615,11 +1616,11 @@ int main(int argc, char **argv)
     if (has_auto) { redraw(); setBrightness(3, 0); }         // test benches: the list (the home screen waits for keys)
     uint32_t menu_ms = tm_ms();
 
-    net_start(net_run_request);
     BOOTLOG("BOOT_DONE", "boot_ms=%lu menu_ms=%lu", (unsigned long)(tm_ms() - t_boot0),
             (unsigned long)menu_ms);
     tm_capture_screen_state("boot");
     tm_defer(false);                // write the boot lines now
+    net_start(net_run_request);
     // Autorun only if a command file exists. Measured on DSi (2026-11-25):
     // long SD reads during the Wi-Fi join at boot froze ARM7, so wait for
     // the join to end first (max 60 s). Without the file: no wait.

@@ -420,6 +420,14 @@ void net_start(net_run_cb_t cb)
         return;
     }
     if (!radio_init()) return;
+    if (isDSiMode()) {
+        // Let the boot screen and initial SD transfers finish before starting SDIO.
+        scan_start_ms = tm_ms();
+        net_alive();
+        st = NS_INIT;
+        set_status("wifi starting");
+        return;
+    }
     net_begin_scan();
 }
 
@@ -447,11 +455,11 @@ static void net_begin_scan(void)
 {
     // Scan first for 6 s. Log every AP. Then connect.
     net_alive();                        // watchdog: count from the start
-    scan_now();
-    scan_start_ms = tm_ms();
     st = NS_SCAN;
     set_status("wifi scan");
     BOOTLOG("NET", "state=scan mode=%s ssid=%s", isDSiMode() ? "dsi" : "ds", cfg_ssid[0] ? cfg_ssid : "wfc_saved");
+    scan_now();
+    scan_start_ms = tm_ms();
 }
 
 static void net_retry(const char *why);
@@ -477,14 +485,14 @@ static void scan_now(void)
     if (radio_rst) return;
     radio_t0 = scan_start_ms = tm_ms();
     if (radio_needs_reset && *WifiData != WIFI_DISABLED) {
+        BOOTLOG("NET", "state=scan_reset mode=%u", *WifiData);
         Wifi_DisableWifi();
         radio_rst = RADIO_STOPPING;
-        BOOTLOG("NET", "state=scan_reset mode=%u", *WifiData);
     } else if (*WifiData != WIFI_DISABLED && *WifiData != WIFI_IDLE) {
         // Disconnect or cancel the previous scan without rebooting the Wi-Fi firmware.
+        BOOTLOG("NET", "state=scan_idle mode=%u", *WifiData);
         Wifi_IdleMode();
         radio_rst = RADIO_IDLING;
-        BOOTLOG("NET", "state=scan_idle mode=%u", *WifiData);
     } else {
         Wifi_ScanMode();
         radio_rst = RADIO_STARTING;
@@ -751,6 +759,9 @@ void net_poll(void)
         net_reboot();                   // does not return
     }
     switch (st) {
+    case NS_INIT:
+        if (!quiet && tm_ms() - scan_start_ms >= 2000) net_begin_scan();
+        break;
     case NS_RETRY:
         if (!quiet && tm_ms() >= retry_at) {
             scan_start_ms = tm_ms();
@@ -929,7 +940,7 @@ int net_ui_state(void)                  // 0 off (nothing is shown), 1 not conne
 const char *net_ui_text(void) { return net_dev() ? status_text : paused && clock_state() == 1 ? "Clock set" : net_online() ? "Connected" : st == NS_FAILED ? "No connection" : "Connecting..."; }
 const char *net_ui_ssid(void) { return !cfg_wifi_on ? "Off" : cfg_ssid[0] ? cfg_ssid : "DSi settings"; }
 
-bool net_joining(void) { return radio_rst || st == NS_SCAN || st == NS_ASSOC || st == NS_RETRY; }     // no long SD work now (it stopped the ARM7 in tests)
+bool net_joining(void) { return radio_rst || st == NS_INIT || st == NS_SCAN || st == NS_ASSOC || st == NS_RETRY; }     // no long SD work now (it stopped the ARM7 in tests)
 // Keep the DSi connection active in the launcher. Reinitializing the radio after
 // synchronizing the clock can leave an AR6013 unable to scan or join again.
 void net_user_idle(void)

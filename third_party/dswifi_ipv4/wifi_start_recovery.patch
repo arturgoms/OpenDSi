@@ -1,0 +1,84 @@
+diff --git a/source/arm7/twl/card.twl.c b/source/arm7/twl/card.twl.c
+index 864cf14..2516efd 100644
+--- a/source/arm7/twl/card.twl.c
++++ b/source/arm7/twl/card.twl.c
+@@ -17,7 +17,7 @@
+ #include "arm7/twl/ndma.h"
+ #include "arm7/twl/rx_queue.h"
+ #include "arm7/twl/utils.h"
+-#include "arm7/twl/update.h"
++#include "arm7/update.h"
+ #include "arm7/twl/ath/wmi.h"
+ #include "arm7/twl/ath/bmi.h"
+ #include "arm7/twl/ath/htc.h"
+@@ -1032,11 +1032,11 @@ void wifi_card_init(void)
+     wifi_ndma_init();
+     wifi_sdio_controller_init();
+ 
+-    wifi_card_device_init();
+-
++    // Do not reset the readiness event after starting the radio firmware.
+     wmi_init();
+-
+     wpa_mbedtls_init();
++
++    wifi_card_device_init();
+ }
+ 
+ static int wifi_card_device_init_bmi(void);
+@@ -1470,7 +1470,7 @@ static int wifi_card_wlan_init_bmifinish(void)
+ 
+     // 100ms timer
+     timerStart(LIBNDS_DEFAULT_TIMER_WIFI, ClockDivider_1024,
+-               TIMER_FREQ_1024(1000 / SDIO_TICK_INTERVAL_MS), Wifi_TWL_Update);
++               TIMER_FREQ_1024(1000 / SDIO_TICK_INTERVAL_MS), Wifi_Update);
+ 
+     WLOG_PUTS("T: Waiting for WMI...\n");
+     WLOG_FLUSH();
+@@ -1510,7 +1510,18 @@ void wifi_card_deinit(void)
+ 
+ bool wifi_card_initted(void)
+ {
+-    return wifi_card_bInitted && wmi_is_ready();
++    if (!wifi_card_bInitted)
++        return false;
++
++    // If the initial mailbox interrupt was missed, consume pending packets.
++    if (!wmi_is_ready())
++    {
++        int lock = enterCriticalSection();
++        if (wifi_card_read_func1_u8(F1_HOST_INT_STATUS) & 1)
++            wifi_card_process_pkts();
++        leaveCriticalSection(lock);
++    }
++    return wmi_is_ready();
+ }
+ 
+ u32 wifi_card_host_interest_addr(void)
+diff --git a/source/arm7/twl/update.twl.c b/source/arm7/twl/update.twl.c
+index ca720cf..fb32fc1 100644
+--- a/source/arm7/twl/update.twl.c
++++ b/source/arm7/twl/update.twl.c
+@@ -34,13 +34,21 @@ void Wifi_TWL_Update(void)
+             // If any other mode has been requested we need to initialize WiFi
+             if (WifiData->reqMode != WIFIMODE_DISABLED)
+             {
+-                Wifi_TWL_Start();
+                 WifiData->curMode = WIFIMODE_INITIALIZING;
++                Wifi_TWL_Start();
+             }
+             break;
+         }
+         case WIFIMODE_INITIALIZING:
+         {
++            // The host must be able to cancel a failed initialization and retry.
++            if (WifiData->reqMode == WIFIMODE_DISABLED)
++            {
++                Wifi_TWL_Stop();
++                WifiData->curMode = WIFIMODE_DISABLED;
++                break;
++            }
++
+             // Wait until the card is fully initialized to enter normal mode
+             if (wifi_card_initted())
+             {
