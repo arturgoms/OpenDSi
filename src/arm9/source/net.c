@@ -469,22 +469,27 @@ extern volatile u8 *WifiData;
 #define WIFI_IDLE 2                      // WIFIMODE_NORMAL
 #define WIFI_SCANNING 3                  // WIFIMODE_SCAN
 #define WIFI_LOST 7                      // WIFIMODE_CANNOTCONNECT
-static bool join_wait, join_saved, radio_used;
-static enum { RADIO_READY, RADIO_STOPPING, RADIO_SETTLING, RADIO_STARTING } radio_rst;
+static bool join_wait, join_saved, radio_used, radio_needs_reset;
+static enum { RADIO_READY, RADIO_STOPPING, RADIO_SETTLING, RADIO_STARTING, RADIO_IDLING } radio_rst;
 static uint32_t radio_t0;
-static void scan_now(void)               // a scan that finds networks also after a join: the radio is switched off and on first
+static void scan_now(void)
 {
     if (radio_rst) return;
     radio_t0 = scan_start_ms = tm_ms();
-    if (radio_used || *WifiData == WIFI_SCANNING) {
+    if (radio_needs_reset && *WifiData != WIFI_DISABLED) {
         Wifi_DisableWifi();
         radio_rst = RADIO_STOPPING;
-        radio_used = false;
         BOOTLOG("NET", "state=scan_reset mode=%u", *WifiData);
+    } else if (*WifiData != WIFI_DISABLED && *WifiData != WIFI_IDLE) {
+        // Disconnect or cancel the previous scan without rebooting the Wi-Fi firmware.
+        Wifi_IdleMode();
+        radio_rst = RADIO_IDLING;
+        BOOTLOG("NET", "state=scan_idle mode=%u", *WifiData);
     } else {
         Wifi_ScanMode();
         radio_rst = RADIO_STARTING;
     }
+    radio_used = radio_needs_reset = false;
 }
 // DSWiFi requests are asynchronous. Allow real time for the radio to stop,
 // then wait for the ARM7 to acknowledge a new scan before reading its AP list.
@@ -495,7 +500,8 @@ static bool scan_pending(void)
     if (radio_rst == RADIO_STOPPING && *WifiData == WIFI_DISABLED) {
         radio_rst = RADIO_SETTLING;
         radio_t0 = now;
-    } else if (radio_rst == RADIO_SETTLING && now - radio_t0 >= 250) {
+    } else if ((radio_rst == RADIO_SETTLING && now - radio_t0 >= 250) ||
+               (radio_rst == RADIO_IDLING && *WifiData == WIFI_IDLE)) {
         Wifi_ScanMode();
         radio_rst = RADIO_STARTING;
         radio_t0 = now;
@@ -508,7 +514,7 @@ static bool scan_pending(void)
         BOOTLOG("NET", "state=scan_restart_timeout phase=%d mode=%u", radio_rst, *WifiData);
         net_radio_note("scan_restart_timeout");
         radio_rst = RADIO_READY;
-        radio_used = true;
+        radio_used = radio_needs_reset = true;
         join_wait = have_ap = false;
         if (st == NS_SCAN || st == NS_ASSOC) net_retry("scan_restart_timeout");
         return true;
@@ -710,7 +716,7 @@ void net_radio_note(const char *why)
 static void net_retry(const char *why)
 {
     if (radio_stopped()) {
-        join_wait = have_ap = radio_dead = false; radio_used = true;
+        join_wait = have_ap = radio_dead = false; radio_used = radio_needs_reset = true;
         retry_at = tm_ms() + 200; st = NS_RETRY; set_status("wifi restart");
         return;
     }
@@ -924,10 +930,12 @@ const char *net_ui_text(void) { return net_dev() ? status_text : paused && clock
 const char *net_ui_ssid(void) { return !cfg_wifi_on ? "Off" : cfg_ssid[0] ? cfg_ssid : "DSi settings"; }
 
 bool net_joining(void) { return radio_rst || st == NS_SCAN || st == NS_ASSOC || st == NS_RETRY; }     // no long SD work now (it stopped the ARM7 in tests)
-// The player does nothing for a moment: Wi-Fi has done its work (the clock): radio off until the next start (battery; no radio next to SD reads).
+// Keep the DSi connection active in the launcher. Reinitializing the radio after
+// synchronizing the clock can leave an AR6013 unable to scan or join again.
 void net_user_idle(void)
 {
     if (net_dev() || paused || ui_busy || !Wifi_CheckInit() || !(st == NS_FAILED || (net_online() && clock_state()))) return;
+    if (isDSiMode() && net_online()) return;
     net_pause();
     st = NS_OFF;
 }
