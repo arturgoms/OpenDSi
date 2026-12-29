@@ -41,9 +41,7 @@ extern void storageValueHandler(u32 value, void *userdata);
 // The SD card and the Wi-Fi chip take turns. A Wi-Fi transfer inside an SD transfer stopped the ARM7 (DSi 2026-11-25, 2026-12-05, and
 // 2026-12-25 twice in the upload mode: a game sent by Wi-Fi while the next block was read). DSWiFi asks before each step.
 bool wifi_twl_hold(void) { return ODSI_A7DIAG->sd_in != ODSI_A7DIAG->sd_out; }
-// These optional hooks are overridden by the hardened DSWiFi ARM7 driver.
-__attribute__((weak)) void wifi_twl_resume(void) {}
-__attribute__((weak)) volatile u32 *wifi_twl_diag;
+extern void wifi_twl_resume(void);
 static void sd_msg_wrap(int bytes, void *userdata)
 {
     odsi_a7diag_t *d = ODSI_A7DIAG;
@@ -362,6 +360,7 @@ int main(void)
     irqInit();
     fifoInit();
 
+    extern volatile u32 *wifi_twl_diag;                 // our DSWiFi (third_party/dswifi_ipv4/arm7_safe.patch): its counters go to the ARM9
     if (isDSiMode()) wifi_twl_diag = ODSI_BOX + ODSI_WIFI_DIAG;
     installWifiFIFO();
     installSystemFIFO();

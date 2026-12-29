@@ -30,7 +30,7 @@ DEFINES		?=
 # ---------
 
 LIBS		?= -ldswifi7 -lnds7
-# Local DSWiFi build, with reference or optional hardened ARM7 driver.
+# DSWiFi with an end for every wait and flow control (third_party/dswifi_ipv4/build.sh). Without it a stalled Wi-Fi chip stops the console.
 ifneq ($(wildcard ../third_party/dswifi_ipv4/lib/libdswifi7.a),)
 LIBDIRS		+= ../third_party/dswifi_ipv4
 endif
@@ -138,7 +138,7 @@ DEPS		:= $(OBJS:.o=.d)
 
 all: $(ELF)
 
-$(ELF): $(OBJS) $(wildcard ../third_party/dswifi_ipv4/lib/libdswifi7.a)
+$(ELF): $(OBJS)
 	@echo "  LD.7    $@"
 	$(V)$(LD) -o $@ $(OBJS) $(LDFLAGS)
 

@@ -711,7 +711,8 @@ static bool radio_stopped(void)
     BOOTLOG("NET", "state=radio_stopped count=%lu reason=%lu", (unsigned long)(n >> 16), (unsigned long)(n & 0xFFFF));
     return true;
 }
-void net_radio_note(const char *why)
+// Only writes the log: it lives in the second code area, the one for the network is full.
+__attribute__((noinline, section(".latez"))) void net_radio_note(const char *why)
 {
     volatile uint32_t *b = ODSI_BOX + ODSI_WIFI_DIAG;
     if (!isDSiMode()) return;
@@ -720,6 +721,16 @@ void net_radio_note(const char *why)
             (unsigned long)b[2], (unsigned long)b[3], (unsigned long)b[4], (unsigned long)b[5], (unsigned long)b[6], (unsigned long)b[7]);
     BOOTLOG("NET_RADIO", "at=%s stage=%lu chip=%08lx reset=%08lx startup=%08lx mailbox=%08lx cmd=%08lx", why,
             (unsigned long)b[8], (unsigned long)b[13], (unsigned long)b[12], (unsigned long)b[14], (unsigned long)b[15], (unsigned long)b[9]);
+}
+// The radio state once a second while it scans or joins: after a freeze the log
+// shows how far it came.
+__attribute__((noinline, section(".latez"))) static void radio_watch(void)
+{
+    static uint32_t last;
+    if ((st != NS_SCAN && st != NS_ASSOC) || tm_ms() - last < 1000) return;
+    last = tm_ms();
+    BOOTLOG("NET", "state=watch net=%d arm7=%lu", (int)st, (unsigned long)ODSI_MBOX->arm7_heartbeat);
+    net_radio_note("watch");
 }
 static void net_retry(const char *why)
 {
@@ -752,6 +763,7 @@ void net_set_quiet(bool on)
 void net_poll(void)
 {
     if (paused) return;
+    radio_watch();
     if (scan_pending()) return;
     if (st == NS_LINKED || serving) net_alive();
     if (net_wd_ms && cfg_host[0] && st != NS_OFF && (st != NS_FAILED || init_failed) && !quiet && tm_ms() - alive_ms > net_wd_ms) {
@@ -811,6 +823,7 @@ void net_poll(void)
         if (cfg_ssid[0]) {
             if (!found) {
                 scan_fails++;
+                net_radio_note("ssid_not_found");
                 if (!cfg_host[0] && scan_fails >= 2) { st = NS_FAILED; set_status("No connection"); BOOTLOG("NET", "state=failed reason=ssid_not_found"); break; }
                 BOOTLOG("NET", "state=retry reason=ssid_not_found aps_seen=%d try=%d", n,
                         scan_fails);
@@ -849,6 +862,7 @@ void net_poll(void)
             snprintf(sip, sizeof(sip), "%s", inet_ntoa(ip));
             snprintf(sgw, sizeof(sgw), "%s", inet_ntoa(gw));
             assoc_fails = 0;
+            net_radio_note("associated");
             BOOTLOG("NET", "state=associated ip=%s gateway=%s assoc_ms=%lu", sip, sgw,
                     (unsigned long)(tm_ms() - scan_start_ms));
             st = NS_CONNECT;
