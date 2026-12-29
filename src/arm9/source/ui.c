@@ -1,6 +1,6 @@
 // OpenDSi UI: white, airy, cyan accents (logo colors), a light Frutiger Aero touch.
 // Home: logo (animates in once at boot, with its jingle), corners (battery, SD use, Wi-Fi, button hints); bottom: NDS / GBA / SD card
-// and Settings. Browser: star tab (3 recent games, then favorites) and A-Z tabs (L / R), sorted list. Settings, first setup: ui_setup.h.
+// and Settings. Browser: star tab (3 recent games, then favorites) and A-Z tabs (L / R), sorted icon grid. Settings, first setup: ui_setup.h.
 // One rule on every screen: white = normal, solid cyan with white content = selected.
 // 60 fps: each item has two looks in RAM (bot_buf: normal, sel_buf: selected). A key press only mixes the two boxes that change, straight
 // into VRAM in the same VBlank; larger parts are drawn in RAM and copied in the next VBlank (bottom first, then top). ui_stat counts missed frames.
@@ -19,6 +19,7 @@
 #include "ui.h"
 #include <time.h>
 #include "ui_gfx.h"
+#include "rom_icon.h"
 #include "net.h"
 #include "crash.h"
 #include "telemetry.h"
@@ -645,21 +646,30 @@ static void top_tick(void)              // once per picture: battery, SD card or
     if (n || sd_new) { sd_new = false; PT(8, top_status(st_browse)); }
 }
 #define NAME_Y 116                      // the name: rows 116-159
-static void top_item(const char *folder, const char *name, int kind, bool fav)     // rows 22-167
+static void draw_rom_icon(u16 *fb, const u16 *pixels, int x, int y)
+{
+    for (int row = 0; row < ROM_ICON_SIZE; row++)
+        for (int col = 0; col < ROM_ICON_SIZE; col++) {
+            u16 color = pixels[row * ROM_ICON_SIZE + col];
+            if (color) fb[(y + row) * 256 + x + col] = color;
+        }
+}
+static void top_item(const char *folder, const char *name, int kind, bool fav, const u16 *icon)     // rows 22-167
 {
     u16 *fb = top_buf;
     char s[64];
     snprintf(s, sizeof(s), "%.60s", folder);
     int look = !name ? 0 : 1 + kind * 2 + fav;
-    if (look != ti_look || strcmp(s, ti_dir)) {            // folder and icon: seldom new
-        ti_look = look; snprintf(ti_dir, sizeof(ti_dir), "%s", s);
+    if (icon || look != ti_look || strcmp(s, ti_dir)) {            // folder and icon: seldom new
+        ti_look = icon ? -1 : look; snprintf(ti_dir, sizeof(ti_dir), "%s", s);
         memcpy(fb + TOP_H * 256, bg_top + TOP_H * 256, (NAME_Y - TOP_H) * 512);
         top_rows(TOP_H, NAME_Y);
         fit(&ui_font_s, s, 230);
         draw_text(fb, &ui_font_s, 128 - text_w(&ui_font_s, s) / 2, cap_y(&ui_font_s, 24, 12), s, C_GRAY, 31);
         if (name) {
             card(fb, 92, 44, 72, 64, 14, true);
-            draw_tint(fb, kind == 1 ? &ui_icon_nds : kind == 2 ? &ui_icon_gba : &ui_icon_sd, 102, 52, C_WHITE, 31);
+            if (icon) draw_rom_icon(fb, icon, 112, 60);
+            else draw_tint(fb, kind == 1 ? &ui_icon_nds : kind == 2 ? &ui_icon_gba : &ui_icon_sd, 102, 52, C_WHITE, 31);
             if (fav) { rfill(fb, 153, 38, 18, 18, 9, C_CARD, 31); draw_img(fb, &ui_star, 156, 41, 31); }
         }
     }
@@ -1062,15 +1072,27 @@ static const char *star_path(int i) { return i < nrec ? recs[i] : favs[i - nrec]
 
 #define TAB_Y 3
 #define TAB_H 15
-#define ROW_Y 23
-#define ROW_H 21
-#define ROWS 8
-#define ROW_X 9
-#define ROW_W 236
+#define GRID_X 5
+#define GRID_Y 23
+#define GRID_COLS 5
+#define GRID_ROWS 3
+#define GRID_COUNT (GRID_COLS * GRID_ROWS)
+#define CELL_W 49
+#define CELL_H 53
 static int tab_pitch(void) { int p = 216 / ntab; return p > 16 ? 16 : p; }
-static int tab_x(int t) { int p = tab_pitch(); return 21 + (216 - ntab * p) / 2 + t * p + (p - 9) / 2; }   // L at 3, R at 240
-static int bro_top, bro_cnt; static bool bro_star, bro_panel;                                 // what the list shows
-static box_t row_box(int i) { return (box_t){ ROW_X, ROW_Y + (i - bro_top) * ROW_H, ROW_W, ROW_H }; }
+static int tab_x(int t) { int p = tab_pitch(); return 21 + (216 - ntab * p) / 2 + t * p + (p - 9) / 2; }
+static int bro_top, bro_cnt; static bool bro_star;
+static struct { bool checked, valid; u16 pixels[ROM_ICON_SIZE * ROM_ICON_SIZE]; } grid_icons[GRID_COUNT];
+static box_t grid_box(int i)
+{
+    int slot = i - bro_top;
+    return (box_t){ GRID_X + slot % GRID_COLS * CELL_W, GRID_Y + slot / GRID_COLS * CELL_H, CELL_W, CELL_H };
+}
+static const u16 *grid_icon(int i)
+{
+    int slot = i - bro_top;
+    return slot >= 0 && slot < GRID_COUNT && grid_icons[slot].valid ? grid_icons[slot].pixels : NULL;
+}
 
 static void bro_tabs(int tab)
 {
@@ -1084,67 +1106,71 @@ static void bro_tabs(int tab)
     for (int t = 1; t < ntab; t++) draw_char_c(fb, &ui_font_tab, tab_x(t) - 1, TAB_Y + 1, 10, 13, tabc[t], t == tab ? C_WHITE : C_TEXT, 31);
     bot_rows(0, 21);
 }
-static void bro_row(u16 *fb, int i, bool sel)
+static void grid_cell(u16 *fb, int i, bool sel)
 {
-    box_t b = row_box(i); int y = b.y;
-    rfill(fb, ROW_X, y, ROW_W, ROW_H, 0, C_CARD, 31);
+    box_t b = grid_box(i);
+    for (int y = b.y; y < b.y + b.h; y++)
+        memcpy(fb + y * 256 + b.x, bg_bot + y * 256 + b.x, b.w * sizeof(u16));
     if (i >= bro_cnt) return;
-    if (sel) rfill2(fb, ROW_X, y + 1, ROW_W, ROW_H - 2, 7, RGB(8, 23, 28), RGB(5, 20, 26), 31);
-    else if (i - bro_top < ROWS - 1 && i + 1 < bro_cnt) rfill(fb, ROW_X + 6, y + ROW_H - 1, ROW_W - 12, 1, 0, C_PALE, 31);
-    const char *nm; bool isd = false, fav, rec = false;
-    if (bro_star) { nm = base(star_path(i)); rec = i < nrec; fav = fav_find(star_path(i)) >= 0; }
-    else { nm = ent[i]; isd = ent_isdir[i]; char p[256]; ent_path(p, i); fav = fav_find(p) >= 0; }
-    int k = isd ? 0 : kind_of(nm);
-    const char *tag = isd ? "DIR" : k == 1 ? "NDS" : "GBA";
-    u16 tc = isd ? C_GRAY : k == 1 ? C_CYAN : pal->gba;
-    rfill(fb, ROW_X + 5, y + 4, 32, 13, 6, sel ? C_WHITE : tc, 31);
-    text_mid(fb, &ui_font_xs, ROW_X + 21, y + 4, 13, tag, sel ? RGB(4, 18, 23) : C_WHITE);
-    char s[160];
-    snprintf(s, sizeof(s), "%s", nm);
-    char *dot = strrchr(s, '.'); if (dot && k) *dot = 0;
-    int right = ROW_X + ROW_W - 6;
-    if (fav) { right -= 13; draw_img(fb, &ui_star, right, y + 4, 31); right -= 4; }
-    if (rec) { right -= text_w(&ui_font_xs, "recent"); draw_text(fb, &ui_font_xs, right, cap_y(&ui_font_xs, y, ROW_H), "recent", sel ? C_WHITE : C_CYAN, 31); right -= 6; }
-    fit(&ui_font_s, s, right - (ROW_X + 43));
-    draw_text(fb, &ui_font_s, ROW_X + 43, cap_y(&ui_font_s, y, ROW_H), s, sel ? C_WHITE : C_TEXT, 31);
-}
-static void bro_bar(void)                                                          // scroll bar
-{
-    for (int y = 21; y < 192; y++) memcpy(bot_buf + y * 256 + 250, bg_bot + y * 256 + 250, 12);
-    if (bro_cnt <= ROWS) return;
-    int h = 166 * ROWS / bro_cnt; if (h < 10) h = 10;
-    rfill(bot_buf, 251, 23 + (166 - h) * bro_top / (bro_cnt - ROWS), 3, h, 1, C_CYAN, 31);
-}
-static void bro_list(int part)                                                     // all rows: part 0, 1
-{
-    u16 *fb = bot_buf;
-    if (!bro_panel) {
-        bro_panel = true;
-        memcpy(fb + 21 * 256, bg_bot + 21 * 256, 171 * 512);
-        rfill(fb, 4, 21, 245, 171, 4, C_LINE, 31); rfill(fb, 5, 22, 243, 169, 4, C_CARD, 31);
+
+    char path[256];
+    if (bro_star) snprintf(path, sizeof(path), "%s", star_path(i));
+    else ent_path(path, i);
+    bool folder = !bro_star && ent_isdir[i];
+    int kind = folder ? 0 : kind_of(path);
+    card(fb, b.x + 2, b.y + 2, b.w - 4, b.h - 6, 7, sel);
+    const u16 *icon = grid_icon(i);
+    if (icon) draw_rom_icon(fb, icon, b.x + (b.w - 32) / 2, b.y + 8);
+    else {
+        const char *label = folder ? "DIR" : kind == 1 ? "NDS" : kind == 2 ? "GBA" : "FILE";
+        rfill(fb, b.x + 8, b.y + 9, 33, 30, 5, sel ? C_WHITE : C_PALE, 31);
+        text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 9, 30, label, sel ? RGB(4, 18, 23) : C_TEXT);
     }
-    for (int r = part * ROWS / 2; r < (part + 1) * ROWS / 2; r++) bro_row(fb, bro_top + r, false);
+    if (fav_find(path) >= 0) draw_img(fb, &ui_star_s, b.x + b.w - 12, b.y + 3, 31);
+}
+
+static void grid_page(int part)
+{
+    if (!part) {
+        memcpy(bot_buf + 21 * 256, bg_bot + 21 * 256, 171 * 512);
+    }
+    for (int slot = part ? 10 : 0; slot < (part ? GRID_COUNT : 10); slot++)
+        grid_cell(bot_buf, bro_top + slot, false);
     if (!part) return;
     if (!bro_cnt) {
-        text_mid(fb, &ui_font_s, 128, 92, 16, bro_star ? "No recent or favorite games yet" : "No games here", C_SOFT);
-        text_mid(fb, &ui_font_xs, 128, 110, 12, bro_star ? "X on a game adds a favorite" : "Copy your games to the SD card: /roms", C_GRAY);
+        text_mid(bot_buf, &ui_font_s, 128, 92, 16, bro_star ? "No recent or favorite games yet" : "No games here", C_SOFT);
+        text_mid(bot_buf, &ui_font_xs, 128, 110, 12, bro_star ? "X on a game adds a favorite" : "Copy your games to the SD card: /roms", C_GRAY);
+    } else {
+        char pages[32];
+        snprintf(pages, sizeof(pages), "%d / %d", bro_top / GRID_COUNT + 1, (bro_cnt + GRID_COUNT - 1) / GRID_COUNT);
+        text_mid(bot_buf, &ui_font_xs, 128, 181, 11, pages, C_TEXT);
     }
-    bro_bar();
     bot_rows(21, 192);
 }
-static void bro_scroll(int top)                                                    // one row up or down: move, draw one
+
+// Load at most one banner between idle frames, prioritizing the selected game.
+static bool grid_load_icon(int selected)
 {
-    int d = top - bro_top; bro_top = top;
-    size_t w = ROW_W * 2, n = (ROWS - 1) * ROW_H;
-    u16 *a = bot_buf + ROW_Y * 256 + ROW_X, *b = a + ROW_H * 256;
-    if (d > 0) for (size_t y = 0; y < n; y++) memcpy(a + y * 256, b + y * 256, w);
-    else for (size_t y = n; y--;) memcpy(b + y * 256, a + y * 256, w);
-    int nw = d > 0 ? top + ROWS - 1 : top;
-    bro_row(bot_buf, nw, false);
-    if (d > 0) bro_row(bot_buf, nw - 1, false);                                     // its line below was missing
-    else bro_row(bot_buf, top + ROWS - 1, false);                                    // the last row has no line
-    bro_bar();
-    bot_rows(21, 192);
+    for (int offset = 0; offset < GRID_COUNT; offset++) {
+        int slot = (selected - bro_top + offset) % GRID_COUNT;
+        int i = bro_top + slot;
+        if (i >= bro_cnt || grid_icons[slot].checked) continue;
+        grid_icons[slot].checked = true;
+        if (!bro_star && ent_isdir[i]) continue;
+        char path[256];
+        if (bro_star) snprintf(path, sizeof(path), "%s", star_path(i));
+        else ent_path(path, i);
+        if (kind_of(path) != 1) continue;
+        grid_icons[slot].valid = rom_icon_read(path, grid_icons[slot].pixels);
+        if (grid_icons[slot].valid) {
+            grid_cell(bot_buf, i, false);
+            if (i == selected) grid_cell(sel_buf, i, true);
+            box_t b = grid_box(i);
+            bot_rows(b.y, b.y + b.h);
+        }
+        return grid_icons[slot].valid && i == selected;
+    }
+    return false;
 }
 
 static int game_delete(int cur);                                                   // ui_upload.h
@@ -1168,29 +1194,29 @@ int ui_browse(int what, char *out, int out_n)
     ui_where = 2;
     fade_t rf = { cur, cur, FADE };
     bool all = true, redraw_top = true, redraw_tabs = true, fresh = false; int part = 0;
-    ti_look = -1; bro_panel = false; top_status(true);
+    ti_look = -1; top_status(true);
     for (;;) {
         bro_star = tab == 0; bro_cnt = bro_star ? star_n() : nent;
         if (cur >= bro_cnt) cur = bro_cnt ? bro_cnt - 1 : 0;
-        if (cur < top) top = cur;
-        if (cur >= top + ROWS) top = cur - ROWS + 1;
+        top = cur / GRID_COUNT * GRID_COUNT;
         bool star = bro_star; int cnt = bro_cnt;
-        if (all || top != bro_top || part) {                                    // another part of the list
-            if (!all && !part && (top == bro_top + 1 || top == bro_top - 1)) { PT(1, bro_scroll(top)); fresh = true; }
-            else {                                                              // all rows: in two pictures (60 fps)
-                if (all || top != bro_top) part = 0;
-                bro_top = top; all = false;
-                PT(2, bro_list(part)); fresh = part; part = !part;
+        if (all || top != bro_top || part) {
+            if (all || top != bro_top) {
+                part = 0;
+                memset(grid_icons, 0, sizeof(grid_icons));
+                sel_box.h = 0;
             }
+            bro_top = top; all = false;
+            PT(2, grid_page(part)); fresh = part; part = !part;
         }
         if (part) { }
         else if (fresh) {                                                       // new rows: the selected one
             fresh = false;
             rf.sel = rf.old = cur; rf.t = FADE;
-            if (cnt) { PT(4, bro_row(sel_buf, cur, true)); sel_box = row_box(cur); } else sel_box.h = 0;
+            if (cnt) { PT(4, grid_cell(sel_buf, cur, true)); sel_box = grid_box(cur); } else sel_box.h = 0;
         } else if (cnt && (cur != rf.sel || rf.t < FADE)) {
-            if (cur != rf.sel) { bro_row(sel_buf, cur, true); sel_box = row_box(cur); }
-            PT(5, fade_go(&rf, cur, row_box));
+            if (cur != rf.sel) { grid_cell(sel_buf, cur, true); sel_box = grid_box(cur); }
+            PT(5, fade_go(&rf, cur, grid_box));
         }
         if (redraw_tabs && !part) { PT(6, bro_tabs(tab)); redraw_tabs = false; }
         else if (redraw_top && !part && bot_y0 >= bot_y1) {                                    // the top picture follows one frame later
@@ -1201,9 +1227,13 @@ int ui_browse(int what, char *out, int out_n)
                 else ent_path(p, cur);
                 nm = base(p); k = (!star && ent_isdir[cur]) ? 0 : kind_of(nm); fav = fav_find(p) >= 0;
             }
-            PT(3, top_item(star ? "Recent and favorites" : bdir, nm, k, fav));
+            PT(3, top_item(star ? "Recent and favorites" : bdir, nm, k, fav, cnt ? grid_icon(cur) : NULL));
             redraw_top = false;
-        } else top_tick();
+        } else {
+            top_tick();
+            if (!part && !fresh && cnt && rf.t == FADE && top_y0 >= top_y1 && bot_y0 >= bot_y1)
+                redraw_top |= grid_load_icon(cur);
+        }
         ui_idle();
         vb_wait();
         keys_read();
@@ -1211,21 +1241,21 @@ int ui_browse(int what, char *out, int out_n)
         u32 k = kr, d = kd;
         int ocur = cur, otab = tab;
         bool jump = false;
-        if ((k & KEY_UP) && cnt) cur = (cur + cnt - 1) % cnt;
-        if ((k & KEY_DOWN) && cnt) cur = (cur + 1) % cnt;
-        if (k & KEY_LEFT) cur = cur > ROWS ? cur - ROWS : 0;
-        if ((k & KEY_RIGHT) && cnt) cur = cur + ROWS < cnt ? cur + ROWS : cnt - 1;
+        if ((k & KEY_UP) && cur >= GRID_COLS) cur -= GRID_COLS;
+        if ((k & KEY_DOWN) && cur + GRID_COLS < cnt) cur += GRID_COLS;
+        if ((k & KEY_LEFT) && cnt) cur = (cur + cnt - 1) % cnt;
+        if ((k & KEY_RIGHT) && cnt) cur = (cur + 1) % cnt;
         if (k & (KEY_L | KEY_R)) { tab = (k & KEY_L) ? (tab ? tab - 1 : ntab - 1) : (tab + 1) % ntab; jump = true; }
         if (d & KEY_TOUCH) {
             touchPosition t; touchRead(&t);
-            if (t.py < ROW_Y) {
+            if (t.py < GRID_Y) {
                 for (int i = 0; i < ntab; i++) if (t.px >= tab_x(i) - (tab_pitch() - 9) / 2 - 1 && t.px < tab_x(i) + 9 + (tab_pitch() - 9) / 2) { tab = i; jump = tab != otab; }
-            } else {
-                int r = top + (t.py - ROW_Y) / ROW_H;
-                if (r < cnt && t.px < 250) { if (r == cur) d |= KEY_A; else cur = r; }
+            } else if (t.px >= GRID_X && t.px < GRID_X + GRID_COLS * CELL_W && t.py < GRID_Y + GRID_ROWS * CELL_H) {
+                int r = top + (t.py - GRID_Y) / CELL_H * GRID_COLS + (t.px - GRID_X) / CELL_W;
+                if (r < cnt) { if (r == cur) d |= KEY_A; else cur = r; }
             }
         }
-        if (jump) { cur = tab ? tab_first(tab) : 0; top = cur > 2 ? cur - 2 : 0; }
+        if (jump) { cur = tab ? tab_first(tab) : 0; top = cur / GRID_COUNT * GRID_COUNT; }
         else if (!star && cur != ocur && nent) {             // the tab follows the list
             tab = tab_of(cur);
         }

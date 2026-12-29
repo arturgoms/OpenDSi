@@ -71,7 +71,7 @@ COLD static int game_delete(int cur)                                            
     char p[256]; bool star = bro_star;
     if (star) snprintf(p, sizeof(p), "%s", star_path(cur)); else ent_path(p, cur);
     int r = delete_ask(p);
-    ui_where = 2; ti_look = -1; bro_panel = false; top_status(true);
+    ui_where = 2; ti_look = -1; top_status(true);
     if (r == -2) return -1;
     return !nent || (star && star_n()) ? 0 : tab_of(cur < nent ? cur : nent - 1);      // the last game of a letter can be gone
 }
