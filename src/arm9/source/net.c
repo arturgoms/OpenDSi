@@ -503,6 +503,7 @@ static bool scan_pending(void)
         radio_rst = RADIO_READY;
         scan_start_ms = now;
         BOOTLOG("NET", "state=scan_ready ms=%lu", (unsigned long)(now - radio_t0));
+        net_radio_note("scan_ready");
     } else if (now - radio_t0 >= 12000) {
         BOOTLOG("NET", "state=scan_restart_timeout phase=%d mode=%u", radio_rst, *WifiData);
         net_radio_note("scan_restart_timeout");
@@ -700,9 +701,11 @@ void net_radio_note(const char *why)
 {
     volatile uint32_t *b = ODSI_BOX + ODSI_WIFI_DIAG;
     if (!isDSiMode()) return;
-    DC_InvalidateRange((void *)b, 32);
+    DC_InvalidateRange((void *)b, 64);
     BOOTLOG("NET", "radio at=%s stops=%lx credits=%lx used=%lu waits=%lu full_lost=%lx reports=%lu longest=%lu dma=%lu", why, (unsigned long)b[0], (unsigned long)b[1],
             (unsigned long)b[2], (unsigned long)b[3], (unsigned long)b[4], (unsigned long)b[5], (unsigned long)b[6], (unsigned long)b[7]);
+    BOOTLOG("NET_RADIO", "at=%s stage=%lu chip=%08lx reset=%08lx clock_gpio=%08lx mailbox=%08lx cmd=%08lx", why,
+            (unsigned long)b[8], (unsigned long)b[13], (unsigned long)b[12], (unsigned long)b[14], (unsigned long)b[15], (unsigned long)b[9]);
 }
 static void net_retry(const char *why)
 {

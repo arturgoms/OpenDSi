@@ -1,0 +1,133 @@
+diff --git a/source/arm7/twl/ath/htc.twl.c b/source/arm7/twl/ath/htc.twl.c
+index e033ae2..4a72f90 100644
+--- a/source/arm7/twl/ath/htc.twl.c
++++ b/source/arm7/twl/ath/htc.twl.c
+@@ -24,6 +24,7 @@ void htc_handle_pkt(u16 pkt_cmd, u8 *pkt_data, u32 len, u32 ack_len)
+     {
+         case HTC_MSG_READY:
+         {
++            WIFI_MARK(8, 7);
+             WLOG_PRINTF("T: HTC_MSG_READY (%u B) 0x%x\n", (unsigned int)len,
+                         (unsigned int)ack_len);
+             WLOG_FLUSH();
+diff --git a/source/arm7/twl/ath/wmi.twl.c b/source/arm7/twl/ath/wmi.twl.c
+index d1f174c..10093c4 100644
+--- a/source/arm7/twl/ath/wmi.twl.c
++++ b/source/arm7/twl/ath/wmi.twl.c
+@@ -349,6 +349,7 @@ void wmi_handle_pkt(u16 pkt_cmd, u8* pkt_data, u32 len, u32 ack_len)
+             wmi_dbgoff();
+ 
+             wmi_bIsReady = true;
++            WIFI_MARK(8, 8);
+ 
+             break;
+         }
+diff --git a/source/arm7/twl/card.twl.c b/source/arm7/twl/card.twl.c
+index 20baca6..e625a5c 100644
+--- a/source/arm7/twl/card.twl.c
++++ b/source/arm7/twl/card.twl.c
+@@ -795,8 +795,10 @@ u16 wifi_card_mbox0_readpkt(void)
+     int timeout = 100;
+     for (; timeout > 0; --timeout)
+     {
+-        u8 sts = wifi_card_read_func1_u8(F1_HOST_INT_STATUS);
+-        if (sts & 1) // RX FIFO is not empty
++        // The lookahead register contains a complete header even when the
++        // mailbox interrupt has already been acknowledged.
++        u8 valid = wifi_card_read_func1_u8(F1_RX_LOOKAHEAD_VALID);
++        if (valid & 1)
+             break;
+     }
+ 
+@@ -1128,6 +1130,12 @@ void wifi_card_init(void)
+ 
+     // The firmware can deliver WMI events as soon as card initialization
+     // enables interrupts. Initialize the event state before starting it.
++    WIFI_MARK(8, 1);
++    WIFI_MARK(12, 0);
++    WIFI_MARK(13, 0);
++    WIFI_MARK(14, 0);
++    WIFI_MARK(15, 0);
++    mbox_has_lookahead = false;
+     wmi_init();
+     wpa_mbedtls_init();
+ 
+@@ -1221,13 +1229,24 @@ static int wifi_card_wlan_init_bmi(void)
+     swiDelay(5 * 134056); // 5 milliseconds. TODO: Is this delay required?
+ 
+     u8 command[2];
++    u8 fout1, fout2;
++    int lock = enterCriticalSection();
+     command[0] = WRITE_FOUT_1;
+     command[1] = 0x80;
+     rtcTransaction(command, 2, 0, 0);
+     command[0] = WRITE_FOUT_2;
+     command[1] = 0x00;
+     rtcTransaction(command, 2, 0, 0);
++    command[0] = READ_FOUT_1;
++    rtcTransaction(command, 1, &fout1, 1);
++    command[0] = READ_FOUT_2;
++    rtcTransaction(command, 1, &fout2, 1);
++    leaveCriticalSection(lock);
+     i2cWriteRegister(I2C_PM, 0x30, 0x13);
++    WIFI_MARK(14, (u32)fout1 | (u32)fout2 << 8 | (u32)REG_GPIO_WIFI << 16);
++    WIFI_MARK(8, 2);
++    // The Atheros firmware uses this external clock. Allow it to settle.
++    swiDelay(5 * 134056);
+ 
+     REG_SCFG_WL = SCFG_WL_OFFB; // SCFG_WL on?
+ 
+@@ -1409,6 +1428,8 @@ skip_opcond:
+     // Get manufacturer
+     device_manufacturer = wifi_card_read_func0_u32(0x1007);
+     device_chip_id = wifi_card_read_intern_word(0x000040ec);
++    WIFI_MARK(13, device_chip_id);
++    WIFI_MARK(8, 3);
+     if (ctx->tmio.status & 4)
+     {
+         WLOG_PUTS("T: Can't read manufacturer\n");
+@@ -1439,6 +1460,7 @@ skip_opcond:
+ 
+     // RESET_CAUSE, expecting 0x02
+     unsigned int reset_cause = wifi_card_read_intern_word(0x40C0);
++    WIFI_MARK(12, reset_cause);
+     if (reset_cause != 2)
+     {
+         WLOG_PRINTF("T: Reset cause: 0x%x\n", reset_cause);
+@@ -1449,6 +1471,8 @@ skip_opcond:
+ 
+     // Begin talking to bootloader
+     u32 bmi_ver = wifi_card_bmi_get_version();
++    WIFI_MARK(8, 4);
++    WIFI_MARK(15, bmi_ver);
+     WLOG_PRINTF("T: BMI version: 0x%x\n", (unsigned int)bmi_ver);
+     WLOG_FLUSH();
+ 
+@@ -1551,6 +1575,7 @@ static int wifi_card_wlan_init_bmifinish(void)
+     WLOG_PUTS("T: Launching FW\n");
+     WLOG_FLUSH();
+     wifi_card_bmi_start_firmware();
++    WIFI_MARK(8, 5);
+ 
+     for (int n = 0; ; n++)
+     {
+@@ -1573,6 +1598,7 @@ static int wifi_card_wlan_init_bmifinish(void)
+     WLOG_FLUSH();
+ 
+     wifi_card_bInitted = true;
++    WIFI_MARK(8, 6);
+ 
+     // Enable IRQs
+     irqSetAUX(IRQ_WIFI_SDIO_CARDIRQ, wifi_card_irq);
+@@ -1650,7 +1676,10 @@ bool wifi_card_initted(void)
+     if (!wmi_is_ready())
+     {
+         int lock = enterCriticalSection();
+-        if (wifi_card_read_func1_u8(F1_HOST_INT_STATUS) & 1)
++        u8 status = wifi_card_read_func1_u8(F1_HOST_INT_STATUS);
++        u8 valid = wifi_card_read_func1_u8(F1_RX_LOOKAHEAD_VALID);
++        WIFI_MARK(15, (u32)status | (u32)valid << 8);
++        if ((status | valid) & 1)
+             wifi_card_process_pkts();
+         leaveCriticalSection(lock);
+     }
