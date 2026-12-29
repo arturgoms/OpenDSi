@@ -25,6 +25,8 @@ void ui_self(int argc, char **argv);    // remember the path of this program
 void ui_restart_block(unsigned short *b);    // the 1 KB for it
 void ui_restart_self(void);             // before a restart: Unlaunch starts this program again
 bool ui_dark_now(void);
+#define UI_ACCENT_COUNT 15
+extern int ui_accent;                   // 0: default, followed by DSi and DSi XL shell colors
 extern bool ui_grid;                    // Optional icon grid; false uses the original list
 extern int ui_dark;                     // Dark mode: 0 off, 1 on, 2 at night
 void ui_close(void);

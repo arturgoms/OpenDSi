@@ -88,13 +88,13 @@ static void pixel_symbol(u16 *fb, int i, int x, int y, int scale, u16 color)
             if (pixel_symbols[i][row] & (1u << (15 - col)))
                 pixel_rect(fb, x + col * scale, y + row * scale, scale, scale, color);
 }
-static u16 pixel_bg(void) { return DARK ? pal->bg1 : RGB(28,30,30); }
-static u16 pixel_line(void) { return DARK ? C_LINE : RGB(20,25,26); }
-static u16 pixel_accent(void) { return DARK ? C_CYAN : RGB(3,17,21); }
+static u16 pixel_bg(void) { return (DARK || ui_accent) ? pal->bg1 : RGB(28,30,30); }
+static u16 pixel_line(void) { return (DARK || ui_accent) ? C_LINE : RGB(20,25,26); }
+static u16 pixel_accent(void) { return (DARK || ui_accent) ? C_CYAN : RGB(3,17,21); }
 static void pixel_panel(u16 *fb, int x, int y, int w, int h, bool selected)
 {
     pixel_rect(fb, x, y, w, h, selected ? C_CYAN : pixel_line());
-    pixel_rect(fb, x + 1, y + 1, w - 2, h - 2, selected ? (DARK ? C_SEL_TOP : RGB(3,15,20)) : C_CARD);
+    pixel_rect(fb, x + 1, y + 1, w - 2, h - 2, selected ? ((DARK || ui_accent) ? C_SEL_TOP : RGB(3,15,20)) : C_CARD);
     pixel_rect(fb, x + 1, y + 1, w - 2, 3, selected ? C_CYAN : pixel_line());
 }
 static void pixel_home_top(u16 *fb)
@@ -102,7 +102,7 @@ static void pixel_home_top(u16 *fb)
     u16 background = pixel_bg();
     pixel_rect(fb, 0, 0, 256, 192, background);
     // A subtle native-pixel dot grid frames the wordmark.
-    u16 dot = DARK ? RGB(5,3,2) : RGB(25,28,29);
+    u16 dot = ui_accent ? blend(pixel_bg(), C_LINE, 10) : DARK ? RGB(5,3,2) : RGB(25,28,29);
     for (int y = 31; y < 160; y += 8)
         for (int x = 7; x < 256; x += 8) pixel_rect(fb, x, y, 1, 1, dot);
     pixel_panel(fb, 12, 42, 232, 108, false);

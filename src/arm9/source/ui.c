@@ -35,8 +35,31 @@ static const pal_t pals[2] = {
     { RGB(30, 28, 25), RGB(25, 22, 18), RGB(19, 16, 13), RGB(27, 18, 10), RGB(28, 21, 15), RGB(7, 5, 4), RGB(13, 9, 6), RGB(11, 8, 6), RGB(0, 0, 0), RGB(18, 15, 12), RGB(22, 16, 10),
       RGB(3, 2, 2), RGB(1, 1, 1), RGB(8, 5, 3), RGB(7, 4, 2) },
 };
+static pal_t active_palette;
 static const pal_t *pal = &pals[0];
-#define DARK (pal == &pals[1])
+static bool dark_palette;
+int ui_accent;
+typedef struct { const char *name, *model; u16 shell, light, dark; } accent_t;
+// Shell swatches approximate the original retail hardware; UI shades are tuned for contrast.
+static const accent_t accents[UI_ACCENT_COUNT] = {
+    { "Default",       "",       0,                 0,                0 },
+    { "Matte Black",   "DSi",    RGB(4,4,4),        RGB(9,9,9),       RGB(20,20,20) },
+    { "Matte White",   "DSi",    RGB(30,30,30),     RGB(13,13,13),    RGB(30,30,30) },
+    { "Light Blue",    "DSi",    RGB(4,23,28),      RGB(1,13,18),     RGB(7,24,29) },
+    { "Metallic Blue", "DSi",    RGB(6,11,20),      RGB(5,10,19),     RGB(13,19,30) },
+    { "Red",           "DSi",    RGB(26,3,5),       RGB(21,3,5),      RGB(31,12,12) },
+    { "Pink",          "DSi",    RGB(29,14,22),     RGB(21,6,14),     RGB(31,17,25) },
+    { "Lime Green",    "DSi",    RGB(22,28,5),      RGB(10,14,1),     RGB(24,29,8) },
+    { "Dark Brown",    "DSi XL", RGB(8,5,4),        RGB(15,8,4),      RGB(27,18,10) },
+    { "Wine Red",      "DSi XL", RGB(12,3,7),       RGB(15,4,8),      RGB(26,11,16) },
+    { "Natural White", "DSi XL", RGB(30,29,26),     RGB(14,12,9),     RGB(31,29,24) },
+    { "Yellow",        "DSi XL", RGB(31,26,3),      RGB(15,10,1),     RGB(31,27,7) },
+    { "Green",         "DSi XL", RGB(5,24,10),      RGB(2,14,6),      RGB(10,28,14) },
+    { "Midnight Blue", "DSi XL", RGB(5,10,23),      RGB(4,7,14),      RGB(12,16,26) },
+    { "Metallic Rose", "DSi XL", RGB(26,17,20),     RGB(18,9,12),     RGB(29,21,23) },
+};
+static u16 select_border, select_top, select_bottom, select_ink, accent_ink;
+#define DARK dark_palette
 #define C_TEXT  pal->text
 #define C_SOFT  pal->soft
 #define C_GRAY  pal->gray
@@ -46,11 +69,11 @@ static const pal_t *pal = &pals[0];
 #define C_LINE  pal->line
 #define C_PALE  pal->pale
 #define C_WHITE RGB(31, 31, 31)
-#define C_SEL_BORDER (DARK ? RGB(23, 14, 8) : RGB(4, 19, 24))
-#define C_SEL_TOP (DARK ? RGB(17, 10, 5) : RGB(9, 24, 29))
-#define C_SEL_BOTTOM (DARK ? RGB(12, 7, 4) : RGB(5, 20, 26))
-#define C_SEL_INK (DARK ? RGB(8, 4, 2) : RGB(4, 18, 23))
-#define C_ACCENT_INK (DARK ? RGB(3, 2, 1) : C_WHITE)
+#define C_SEL_BORDER select_border
+#define C_SEL_TOP select_top
+#define C_SEL_BOTTOM select_bottom
+#define C_SEL_INK select_ink
+#define C_ACCENT_INK accent_ink
 
 bool (*ui_poll_hook)(void);
 bool ui_grid; // Opt-in game browser view.
@@ -74,11 +97,63 @@ AINL u16 blend(u16 d, u16 s, u32 a)   // a 0..31
     return (u16)(r | g << 5 | b << 10 | 0x8000);
 }
 
+__attribute__((noinline, section(".latez"))) static void palette_apply(bool dark)
+{
+    dark_palette = dark;
+    active_palette = pals[dark];
+    pal = &active_palette;
+    select_border = dark ? RGB(23,14,8) : RGB(4,19,24);
+    select_top = dark ? RGB(17,10,5) : RGB(9,24,29);
+    select_bottom = dark ? RGB(12,7,4) : RGB(5,20,26);
+    select_ink = dark ? RGB(8,4,2) : RGB(4,18,23);
+    accent_ink = dark ? RGB(3,2,1) : C_WHITE;
+    if (!ui_accent) return;
+
+    const accent_t *a = &accents[ui_accent];
+    const u16 black = RGB(0,0,0), white = C_WHITE;
+    u16 color = dark ? a->dark : a->light;
+    active_palette.cyan = color;
+    active_palette.glow = dark ? blend(color, white, 8) : blend(color, white, 12);
+    select_ink = blend(black, a->light, 14);
+    select_border = dark ? blend(black, color, 23) : blend(black, color, 26);
+    select_top = dark ? blend(black, color, 15) : color;
+    select_bottom = blend(black, select_top, 23);
+    if (dark) {
+        active_palette.card = blend(RGB(3,3,3), color, 6);
+        active_palette.line = blend(RGB(5,5,5), color, 11);
+        active_palette.pale = blend(RGB(3,3,3), color, 9);
+        active_palette.bg0 = RGB(3,3,3);
+        active_palette.bg1 = RGB(1,1,1);
+        active_palette.bub = blend(black, color, 6);
+        active_palette.wave = blend(black, color, 5);
+        active_palette.text = RGB(30,30,30);
+        active_palette.soft = RGB(24,24,24);
+        active_palette.gray = RGB(17,17,17);
+        active_palette.ver = RGB(18,18,18);
+        active_palette.gba = color;
+        accent_ink = black;
+    } else {
+        active_palette.line = blend(white, color, 9);
+        active_palette.pale = blend(white, color, 4);
+        active_palette.shade = blend(white, color, 13);
+        active_palette.bg0 = white;
+        active_palette.bg1 = blend(white, color, 5);
+        active_palette.bub = blend(white, color, 10);
+        active_palette.wave = blend(white, color, 12);
+        active_palette.gba = color;
+        active_palette.text = RGB(7,7,7);
+        active_palette.soft = RGB(12,12,12);
+        active_palette.gray = RGB(15,15,15);
+        active_palette.ver = RGB(15,15,15);
+    }
+}
+static u16 accent_swatch(int i) { return i ? accents[i].shell : pals[DARK].cyan; }
+
 // Image with a vertical offset and an alpha per column (dy / ca: NULL = 0 / 31).
 static u16 logo_ink(const ui_img_t *im)
 {
-    if (!DARK) return 0;
-    if (im == &ui_logo_dsi || im == &ui_logo_spark) return C_TEXT;
+    if (!DARK && !ui_accent) return 0;
+    if (im == &ui_logo_dsi || im == &ui_logo_spark) return DARK ? C_TEXT : 0;
     if (im == &ui_logo_open) return C_CYAN;
     if (im == &ui_logo_feather) return C_GLOW;
     return 0;
@@ -234,7 +309,7 @@ static void rfill(u16 *fb, int x, int y, int w, int h, int r, u16 c, u32 a) { rf
 // A card or button: white with a thin line, or (selected) cyan. Both have a small shadow.
 static void card(u16 *fb, int x, int y, int w, int h, int r, bool sel)
 {
-    rf_from = h - r - 1; rfill(fb, x, y + 2, w, h, r, sel && !DARK ? RGB(8, 21, 26) : pal->shade, DARK ? 20 : 9); rf_from = 0;   // only its lower edge shows
+    rf_from = h - r - 1; rfill(fb, x, y + 2, w, h, r, sel && !DARK && !ui_accent ? RGB(8, 21, 26) : pal->shade, DARK ? 20 : 9); rf_from = 0;   // only its lower edge shows
     if (sel) { rfill(fb, x, y, w, h, r, C_SEL_BORDER, 31); rfill2(fb, x + 1, y + 1, w - 2, h - 2, r - 1, C_SEL_TOP, C_SEL_BOTTOM, 31); }
     else { rfill(fb, x, y, w, h, r, C_LINE, 31); rfill(fb, x + 1, y + 1, w - 2, h - 2, r - 1, C_CARD, 31); }
 }
@@ -255,7 +330,7 @@ static void make_bg(u16 *b, int bottom)
     };
     for (int y = 0; y < 192; y++) {
         int t = bottom ? 192 + y : y;
-        u16 c = DARK ? blend(pal->bg0, pal->bg1, (u32)(31 * t / 384)) : RGB(31 - t * 3 / 384, 31 - t / 384, 31);
+        u16 c = (DARK || ui_accent) ? blend(pal->bg0, pal->bg1, (u32)(31 * t / 384)) : RGB(31 - t * 3 / 384, 31 - t / 384, 31);
         for (int x = 0; x < 256; x++) b[y * 256 + x] = c;
     }
     for (unsigned k = 0; k < sizeof(bub) / sizeof(bub[0]); k++) {
@@ -440,7 +515,7 @@ static void draw_status(u16 *fb, u32 ga, bool browse)   // the four corners
     int ns = net_ui_state();
     if (!ns) return;                                                                   // Wi-Fi is off: nothing there
     rrect(fb, 6, 173, 16, 16, 8, 0, ns == 2 ? C_CYAN : C_GRAY, ga);                  // Wi-Fi: a circle,
-    draw_tint(fb, &ui_wifi, 7, 174, C_WHITE, ga);                                     // icon 14 in 16
+    draw_tint(fb, &ui_wifi, 7, 174, C_ACCENT_INK, ga);                                     // icon 14 in 16
     char s[40];
     snprintf(s, sizeof(s), "%.36s", net_ui_text());
     fit(&ui_font_s, s, x - 27);                                                       // up to the hints
@@ -784,9 +859,15 @@ static void top_home(void) { memcpy(top_buf, home_top, 256 * 192 * 2); top_statu
 bool ui_dark_now(void) { int h = (int)(time(NULL) / 3600 % 24); return ui_dark == 1 || (ui_dark == 2 && (h >= 19 || h < 7)); }
 static void ui_video(void)
 {
-    static const pal_t *made; bool again = false;
-    pal = &pals[ui_dark_now()];
-    if (made != pal) { again = made != NULL; spans_free(); make_bg(bg_top, 0); make_bg(bg_bot, 1); made = pal; }
+    static int made = -1;
+    bool again = false, dark = ui_dark_now();
+    int theme = ui_accent * 2 + dark;
+    if (made != theme) {
+        again = made >= 0;
+        palette_apply(dark);
+        spans_free(); make_bg(bg_top, 0); make_bg(bg_bot, 1);
+        made = theme;
+    }
     if (isDSiMode()) setCpuClock(true);   // 134 MHz: the UI draws in software (gba_run keeps it)
     videoSetMode(MODE_5_2D);
     videoSetModeSub(MODE_5_2D);
@@ -1286,7 +1367,7 @@ static void list_row(u16 *fb, int i, bool sel)
     box_t b = row_box(i); int y = b.y;
     rfill(fb, ROW_X, y, ROW_W, ROW_H, 0, C_CARD, 31);
     if (i >= bro_cnt) return;
-    if (sel) rfill2(fb, ROW_X, y + 1, ROW_W, ROW_H - 2, 7, DARK ? C_SEL_TOP : RGB(8, 23, 28), C_SEL_BOTTOM, 31);
+    if (sel) rfill2(fb, ROW_X, y + 1, ROW_W, ROW_H - 2, 7, (DARK || ui_accent) ? C_SEL_TOP : RGB(8, 23, 28), C_SEL_BOTTOM, 31);
     else if (i - bro_top < ROWS - 1 && i + 1 < bro_cnt) rfill(fb, ROW_X + 6, y + ROW_H - 1, ROW_W - 12, 1, 0, C_PALE, 31);
     const char *nm; bool isd = false, fav, rec = false;
     if (bro_star) { nm = base(star_path(i)); rec = i < nrec; fav = fav_find(star_path(i)) >= 0; }

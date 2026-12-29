@@ -1403,7 +1403,7 @@ static void volume_set(u32 pct, bool save)
     if (save && tm_sd_ok) {
         int rp = rep_cfg();
         FILE *f = fopen(ODSI_DIR "/volume.cfg", "w");
-        if (f) { fprintf(f, "%lu %d %d %d %d\n", (unsigned long)pct, ui_dark, (int)upd_off, rp, (int)ui_grid); fclose(f); }
+        if (f) { fprintf(f, "%lu %d %d %d %d %d\n", (unsigned long)pct, ui_dark, (int)upd_off, rp, (int)ui_grid, ui_accent); fclose(f); }
     }
     BOOTLOG("VOLUME", "pct=%lu saved=%d", (unsigned long)pct, (int)save);
 }
@@ -1412,8 +1412,8 @@ __attribute__((noinline, section(".latez"))) static void volume_load(void)
 {
     FILE *f = tm_sd_ok ? fopen(ODSI_DIR "/volume.cfg", "r") : NULL;
     if (!f) return;
-    unsigned long v = 100; int d = 0, u = 0, rp = 0, grid = 0;                    // also the dark mode and the update check: one file, no time lost at the start
-    if (fscanf(f, "%lu %d %d %d %d", &v, &d, &u, &rp, &grid) >= 1) { ui_dark = d; upd_off = u != 0; ui_grid = grid == 1; volume_set((u32)v, false); }
+    unsigned long v = 100; int d = 0, u = 0, rp = 0, grid = 0, accent = 0;                    // also the dark mode and the update check: one file, no time lost at the start
+    if (fscanf(f, "%lu %d %d %d %d %d", &v, &d, &u, &rp, &grid, &accent) >= 1) { ui_dark = d; upd_off = u != 0; ui_grid = grid == 1; ui_accent = accent >= 0 && accent < UI_ACCENT_COUNT ? accent : 0; volume_set((u32)v, false); }
     fclose(f);
 }
 
@@ -1471,8 +1471,8 @@ static int settings_ui(void)
         { "DSi volume", &set_hv, 0, 31, 1, " / 31", set_hw_apply },
         { "Brightness", &set_hb, 1, 5, 1, " / 5", set_hw_apply },
     };
-    int gv = set_gv, hv = set_hv, hb = set_hb, dk = ui_dark, uo = upd_off, ro = rep_on, grid = ui_grid, r = ui_settings(it, hw ? 3 : 1);
-    if (set_gv != gv || dk != ui_dark || uo != upd_off || ro != rep_on || grid != ui_grid) volume_set((u32)set_gv, true);
+    int gv = set_gv, hv = set_hv, hb = set_hb, dk = ui_dark, uo = upd_off, ro = rep_on, grid = ui_grid, accent = ui_accent, r = ui_settings(it, hw ? 3 : 1);
+    if (set_gv != gv || dk != ui_dark || uo != upd_off || ro != rep_on || grid != ui_grid || accent != ui_accent) volume_set((u32)set_gv, true);
     if (hw && (set_hv != hv || set_hb != hb)) dsihw_set(set_hv, set_hb - 1, true);
     return r;
 }

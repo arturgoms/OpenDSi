@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 // ------------------------------------------------------------- lists ----
-typedef struct { char label[34], val[36]; int *num, min, max, step; void (*apply)(int v); bool lock; } row_t;   // num: a slider, else A opens it
+typedef struct { char label[34], val[36]; int *num, min, max, step; void (*apply)(int v); bool lock; u16 swatch; } row_t;   // num: a slider, else A opens it
 #define LR 6
 static row_t *l_row; static int l_n, l_top;
 static box_t l_box(int i) { return (box_t){ 8, 28 + (i - l_top) * 25, l_n > LR ? 234 : 240, 24 }; }
@@ -18,12 +18,18 @@ static void l_item(u16 *fb, int i, bool sel)
     u16 c = sel ? C_WHITE : C_TEXT, v = sel ? C_WHITE : C_CYAN;
     int right = b.x + b.w - 10;
     draw_text(fb, &ui_font_s, b.x + 11, cap_y(&ui_font_s, b.y, b.h - 2), r->label, c, 31);
+    if (r->swatch) {
+        right -= 12;
+        rfill(fb, right, b.y + 5, 12, 12, 0, c, 31);
+        rfill(fb, right + 1, b.y + 6, 10, 10, 0, r->swatch, 31);
+        right -= 5;
+    }
     if (r->lock) { right -= 9; draw_tint(fb, &ui_lock, right, b.y + 5, v, 31); right -= 5; }
     char s[36]; snprintf(s, sizeof(s), "%s", r->val);
     if (r->num) {
         snprintf(s, sizeof(s), "%d%s", *r->num, r->val);
         int w = 64, x = 116, f = w * (*r->num - r->min) / (r->max - r->min);
-        rfill(fb, x, b.y + 8, w, 6, 3, sel ? (DARK ? C_SEL_BOTTOM : RGB(4, 17, 22)) : C_PALE, 31);
+        rfill(fb, x, b.y + 8, w, 6, 3, sel ? ((DARK || ui_accent) ? C_SEL_BOTTOM : RGB(4, 17, 22)) : C_PALE, 31);
         if (f > 5) rfill(fb, x, b.y + 8, f, 6, 3, v, 31);
         rfill(fb, x + f - (f > 5 ? 6 : 0), b.y + 6, 10, 10, 5, sel ? C_WHITE : C_CYAN, 31);
     }
@@ -343,25 +349,50 @@ static int sdtest_run(void)
 }
 
 // ---------------------------------------------------------- settings ----
+__attribute__((noinline, section(".latez"))) static int accent_run(void)
+{
+    row_t rows[UI_ACCENT_COUNT] = {0};
+    for (int i = 0; i < UI_ACCENT_COUNT; i++) {
+        if (i) snprintf(rows[i].label, sizeof(rows[i].label), "%s %s", accents[i].model, accents[i].name);
+        else snprintf(rows[i].label, sizeof(rows[i].label), "%s", accents[i].name);
+        rows[i].swatch = accent_swatch(i);
+    }
+    int sel = ui_accent, count = UI_ACCENT_COUNT;
+    for (;;) {
+        for (int i = 0; i < count; i++)
+            snprintf(rows[i].val, sizeof(rows[i].val), "%s", i == ui_accent ? "Active" : "");
+        int hit = list_run("Accent color", "A: apply    B: back", rows, &count, sel, NULL);
+        if (hit < 0) return hit;
+        sel = hit;
+        if (ui_accent != hit) {
+            ui_accent = hit;
+            ui_video();
+            top_home();
+        }
+    }
+}
+
 __attribute__((noinline, section(".latez"))) int ui_settings(ui_setting_t *it, int n)
 {
     ui_video(); polled = false; top_home();
     static int sel;
     for (;;) {
-        row_t r[10]; memset(r, 0, sizeof(r));
+        row_t r[11]; memset(r, 0, sizeof(r));
         for (int i = 0; i < n; i++) { snprintf(r[i].label, 34, "%s", it[i].label); snprintf(r[i].val, 36, "%s", it[i].suffix); r[i].num = it[i].val; r[i].min = it[i].min; r[i].max = it[i].max; r[i].step = it[i].step; r[i].apply = it[i].apply; }
         static const char *const dk[] = { "Off", "On", "At night" };
-        const char *const lb[7] = { "Dark mode", "Game view", "Wi-Fi", "Region", "Look for updates", "Crash reports", "SD card test" }, *const vl[7] = { dk[ui_dark % 3], ui_grid ? "Grid" : "List", net_ui_ssid(), clock_zones[clock_zone()].name, upd_off ? "Off" : "On", rep_on == 1 ? "On" : "Off", "Start" };
-        for (int i = 0; i < 7; i++) { snprintf(r[n + i].label, 34, "%s", lb[i]); snprintf(r[n + i].val, 36, "%s", vl[i]); }
-        int cnt = n + 7, i = list_run("Settings", "LEFT / RIGHT: change    A: open    B: back", r, &cnt, sel, NULL);
+        const char *const lb[] = { "Dark mode", "Accent color", "Game view", "Wi-Fi", "Region", "Look for updates", "Crash reports", "SD card test" };
+        const char *const vl[] = { dk[ui_dark % 3], accents[ui_accent].name, ui_grid ? "Grid" : "List", net_ui_ssid(), clock_zones[clock_zone()].name, upd_off ? "Off" : "On", rep_on == 1 ? "On" : "Off", "Start" };
+        for (int i = 0; i < 8; i++) { snprintf(r[n + i].label, 34, "%s", lb[i]); snprintf(r[n + i].val, 36, "%s", vl[i]); }
+        r[n + 1].swatch = accent_swatch(ui_accent);
+        int cnt = n + 8, i = list_run("Settings", "LEFT / RIGHT: change    A: open    B: back", r, &cnt, sel, NULL);
         if (i < 0) return i == -2 ? UI_POLL : UI_BACK;
         sel = i;
         i -= n;
         if (!i) { ui_dark = (ui_dark + 1) % 3; ui_video(); top_home(); continue; }
-        if (i == 1) { ui_grid = !ui_grid; continue; }
-        if (i == 4) { upd_off = !upd_off; continue; }
-        if (i == 5) { rep_set(rep_on == 1 ? 2 : 1); continue; }
-        if ((i == 2 ? wifi_run() : i == 3 ? region_run() : sdtest_run()) == -2) return UI_POLL;
+        if (i == 2) { ui_grid = !ui_grid; continue; }
+        if (i == 5) { upd_off = !upd_off; continue; }
+        if (i == 6) { rep_set(rep_on == 1 ? 2 : 1); continue; }
+        if ((i == 1 ? accent_run() : i == 3 ? wifi_run() : i == 4 ? region_run() : sdtest_run()) == -2) return UI_POLL;
     }
 }
 
