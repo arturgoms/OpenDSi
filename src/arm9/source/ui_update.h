@@ -1,13 +1,9 @@
 // OpenDSi UI, fourth part (included by ui.c): the update button of the home screen and the update screen. The work: update.c.
 static void upd_icon(u16 *fb, box_t b, bool sel, u16 c)               // an arrow down into a tray, and a red mark
 {
-    card(fb, b.x, b.y + 1, b.w - 5, b.h - 3, 8, sel);
-    int x = b.x + 13, y = b.y + 5;
-    rfill(fb, x - 1, y, 3, 7, 0, c, 31);
-    for (int i = 0; i < 5; i++) rfill(fb, x - 4 + i, y + 5 + i, 9 - 2 * i, 1, 0, c, 31);
-    rfill(fb, x - 6, y + 12, 13, 2, 0, c, 31); rfill(fb, x - 6, y + 9, 2, 4, 0, c, 31); rfill(fb, x + 5, y + 9, 2, 4, 0, c, 31);
-    rfill(fb, b.x + b.w - 13, b.y - 2, 13, 13, 6, RGB(29, 5, 5), 31);
-    rfill(fb, b.x + b.w - 7, b.y + 1, 1, 5, 0, C_WHITE, 31); rfill(fb, b.x + b.w - 7, b.y + 7, 1, 1, 0, C_WHITE, 31);
+    pixel_panel(fb, b.x, b.y, b.w, b.h, sel);
+    pixel_symbol(fb, 6, b.x + 8, b.y + 5, 1, c);
+    pixel_rect(fb, b.x + b.w - 7, b.y + 4, 4, 4, RGB(29,5,5));
 }
 static void upd_page(const char *l)
 {

@@ -435,6 +435,8 @@ static void draw_status(u16 *fb, u32 ga, bool browse)   // the four corners
     draw_text(fb, &ui_font_s, 27, cap_y(&ui_font_s, 173, 16), s, C_SOFT, ga);
 }
 
+#include "ui_home_pixels.h"
+
 #define LOGO_X ((256 - 216) / 2)
 #define LOGO_Y 50
 #define INTRO_END 88
@@ -633,7 +635,8 @@ static int ti_look = -1; static char ti_dir[64];   // -1: no browser item has be
 #define TOP_H 22                        // status strips: rows 0-21 and 168-191
 static void top_status(bool browse)     // the corners only
 {
-    if (browse && ti_look < 0) memcpy(top_buf + TOP_H * 256, bg_top + TOP_H * 256, (168 - TOP_H) * 512);
+    if (!browse) { pixel_home_status(top_buf); top_rows(0, 192); return; }
+    if (ti_look < 0) memcpy(top_buf + TOP_H * 256, bg_top + TOP_H * 256, (168 - TOP_H) * 512);
     memcpy(top_buf, bg_top, TOP_H * 512); memcpy(top_buf + 168 * 256, bg_top + 168 * 256, 24 * 512);
     draw_status(top_buf, 31, browse);
     top_rows(0, 192);
@@ -790,7 +793,7 @@ static void ui_video(void)
         sel_buf = (u16 *)m; top_buf = sel_buf + 256 * 192; home_top = (u16 *)h;
         again = true;
     }
-    if (again) { top_intro(home_top, INTRO_END); spans_free(); ti_look = -1; }
+    if (again) { pixel_home_top(home_top); spans_free(); ti_look = -1; }
     bot_y0 = top_y0 = 192; bot_y1 = top_y1 = 0; ui_stat.last = tm_us();
 }
 static void pre_drop(void);
@@ -817,27 +820,30 @@ static void jingle(void)
 }
 
 // ------------------------------------------------------------- home ----
-static const char *const tile_name[3] = { "NDS", "GBA", "SD Card" };
-static const ui_img_t *const tile_img[3] = { &ui_icon_nds, &ui_icon_gba, &ui_icon_sd };
+static const char *const tile_name[3] = { "NDS", "GBA", "SD CARD" };
 #define HN 6                            // three tiles, Upload, Settings, the update (only when there is one)
 static bool home_new;                   // the update button is shown
 static box_t home_box(int i) { return i == 5 ? (box_t){ 217, 3, 32, 25 } : i < 3 ? (box_t){ 8 + i * 82, 30, 76, 98 } : (box_t){ i == 3 ? 8 : 131, 138, 117, 34 }; }
 static char clk[32];
 static void upd_icon(u16 *fb, box_t b, bool sel, u16 c);
-static void home_item(u16 *fb, int i, bool sel)
+__attribute__((noinline, section(".latez"))) static void home_item(u16 *fb, int i, bool sel)
 {
     box_t b = home_box(i);
-    u16 ic = sel ? C_WHITE : C_CYAN, tc = sel ? C_WHITE : C_TEXT;
+    u16 ic = sel ? C_WHITE : pixel_accent(), tc = sel ? C_WHITE : C_TEXT;
     if (i == 5) { if (home_new) upd_icon(fb, b, sel, ic); return; }
-    card(fb, b.x, b.y, b.w, b.h - 2, i < 3 ? 14 : 16, sel);
+    pixel_panel(fb, b.x, b.y, b.w, b.h, sel);
     if (i < 3) {
-        draw_tint(fb, tile_img[i], b.x + 12, b.y + 13, ic, 31);
-        text_mid(fb, &ui_font_m, b.x + b.w / 2, b.y + 70, 16, tile_name[i], tc);
+        pixel_symbol(fb, i, b.x + (b.w - 48) / 2, b.y + 12, 3, ic);
+        if (i == 2) {
+            pixel_center(fb, b.x + b.w / 2, b.y + 65, "SD", 2, tc);
+            pixel_center(fb, b.x + b.w / 2, b.y + 83, "CARD", 1, tc);
+        } else pixel_center(fb, b.x + b.w / 2, b.y + 73, tile_name[i], 2, tc);
     } else {
-        const char *t = i == 3 ? "Upload" : "Settings"; const ui_img_t *g = i == 3 ? &ui_up : &ui_gear;
-        int gx = b.x + (b.w - g->w - 7 - text_w(&ui_font_m, t)) / 2;
-        draw_tint(fb, g, gx, b.y + (b.h - 2 - g->h) / 2, ic, 31);
-        draw_text(fb, &ui_font_m, gx + g->w + 7, cap_y(&ui_font_m, b.y, b.h - 2), t, tc, 31);
+        const char *title = i == 3 ? "UPLOAD" : "SETTINGS";
+        int width = 16 + 7 + pixel_width(title, 1);
+        int x = b.x + (b.w - width) / 2;
+        pixel_symbol(fb, i, x, b.y + 9, 1, ic);
+        pixel_text(fb, x + 23, b.y + 14, title, 1, tc, false);
     }
 }
 static u32 home_rdy;                    // the selected looks that are drawn (bits)
@@ -846,27 +852,30 @@ static void home_sel(int i)
     if (home_rdy >> i & 1) return;
     home_rdy |= 1u << i;
     box_t b = home_box(i);
-    for (int y = b.y; y < b.y + b.h; y++) memcpy(sel_buf + y * 256 + b.x, bg_bot + y * 256 + b.x, (size_t)b.w * 2);
+    for (int y = b.y; y < b.y + b.h; y++) memcpy(sel_buf + y * 256 + b.x, bot_buf + y * 256 + b.x, (size_t)b.w * 2);
     home_item(sel_buf, i, true);
 }
 static void home_clock(void)
 {
-    memcpy(bot_buf + 4 * 256, bg_bot + 4 * 256, 20 * 512);
+    pixel_rect(bot_buf, 0, 0, 256, 28, pixel_bg());
+    pixel_rect(bot_buf, 8, 5, 240, 18, C_CARD);
+    pixel_rect(bot_buf, 8, 22, 240, 1, pixel_line());
     clock_text(clk, sizeof(clk));
     if (home_new) home_item(bot_buf, 5, false);
-    text_mid(bot_buf, &ui_font_s, 128, 7, 14, clk, C_SOFT);
-    bot_rows(4, 24);
+    pixel_center(bot_buf, home_new ? 110 : 128, 11, clk, 1, C_SOFT);
+    bot_rows(0, 28);
 }
 static void home_bot(int sel)
 {
-    memcpy(bot_buf, bg_bot, sizeof(bg_bot));
+    pixel_rect(bot_buf, 0, 0, 256, 192, pixel_bg());
     home_new = upd_state == UPS_NEW || upd_state == UPS_FAIL;
     home_clock();
     for (int i = 0; i < HN; i++) home_item(bot_buf, i, false);
     home_rdy = 0; home_sel(sel);
     char v[56];
-    snprintf(v, sizeof(v), home_new ? "OpenDSi %s - version %s is available" : "OpenDSi %s", ODSI_VERSION, upd_ver);     // quiet, light gray
-    text_mid(bot_buf, &ui_font_xs, 128, 177, 11, v, home_new ? C_CYAN : pal->ver);
+    snprintf(v, sizeof(v), home_new ? "OpenDSi %s / Update %s" : "OpenDSi %s", ODSI_VERSION, upd_ver);     // quiet, light gray
+    pixel_rect(bot_buf, 8, 177, 240, 1, pixel_line());
+    pixel_center(bot_buf, 128, 182, v, 1, home_new ? pixel_accent() : C_SOFT);
     sel_box = home_box(sel); bot_rows(0, 192);                                       // on the screen in the next VBlank
 }
 
@@ -913,7 +922,10 @@ int ui_home(bool intro)
             top_flip();
             if (f >= ST_IN) setBrightness(2, f >= ST_IN + 16 ? 0 : (16 - (f - ST_IN)) * (DARK ? -1 : 1));
             scanKeys();
-            if (keysDown() & (KEY_A | KEY_B | KEY_START | KEY_TOUCH)) break;   // skip
+            if (keysDown() & (KEY_A | KEY_B | KEY_START | KEY_TOUCH)) {
+                if (f < INTRO_END) top_intro(top_fb(page), INTRO_END); // release intro buffers
+                break;
+            }
         }
         setBrightness(2, 0);
         spans_free();
