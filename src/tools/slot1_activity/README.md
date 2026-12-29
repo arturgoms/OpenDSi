@@ -16,7 +16,10 @@ power-button hook. DSi mode titles may require their regular launcher instead.
 The hook verifies the pending record's allocation and identity before writing.
 It checkpoints after one second and then every 60 seconds, and tries a final
 write on reset or normal power-off. Abrupt power loss can lose the last interval.
-Slot-1 is one activity title, regardless of the inserted cartridge.
+OpenDSi 0.5.8.9 and later group Slot-1 activity by the cartridge Game Code; the
+DSpico is a single title across supported firmware versions. Older sessions
+without a Game Code remain grouped under Slot-1. The existing experimental
+launcher preserves this metadata in the reserved bytes of the session record.
 
 ## Hardware test
 
@@ -27,7 +30,7 @@ Slot-1 is one activity title, regardless of the inserted cartridge.
    If there is no record, also download `http://<DSI-IP>/file?path=/OpenDSi/slot1-activity.log`
    (launcher-side mapping diagnostic).
 5. On a computer, run `python3 src/tools/activity_summary.py activity.v1`.
-   A successful test has a Slot-1 session lasting around 90 seconds if the final
+   A successful test has a cartridge session lasting around 90 seconds if the final
    write passed or around 61 seconds if only the periodic checkpoint passed.
 6. Repeat the test to confirm the record is aggregated only once per launch.
 

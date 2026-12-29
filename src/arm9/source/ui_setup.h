@@ -485,8 +485,9 @@ __attribute__((noinline, section(".latez"))) static int ui_slot1(void)
         return ask("Slot-1", l, 2, "OK", NULL) == -2 ? -2 : 0;
     }
     if (experiment && slot1_present()) {
+        slot_state = -1; // Identify the inserted cart again at launch, even after a quick swap.
         home_slot_refresh();
-        if (activity_begin_slot(self_path) && slot_state == 2) activity_slot_icon_stage(slot_pixels);
+        if (activity_begin_slot(self_path, slot_code, slot_title) && slot_state == 2) activity_slot_icon_stage(slot_pixels);
     }
     upd_stop();
     net_shutdown();

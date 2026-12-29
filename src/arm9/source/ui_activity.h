@@ -51,23 +51,24 @@ ACT_UI_FN static act_art_t *act_art(act_art_cache_t *cache, const activity_game_
     a->kind = g->kind;
     snprintf(a->path, sizeof(a->path), "%s", g->path);
     act_name(a->name, sizeof(a->name), g);
+    char title[ROM_TITLE_SIZE] = "";
     if (g->kind == ACT_SLOT) {
-        a->valid = activity_slot_icon_read(a->pixels);
-        // Older activity records predate the icon cache. Use the current card when available.
-        if (!a->valid && slot_state == 2) {
+        a->valid = activity_slot_icon_read(g->path, a->pixels);
+        char key[16]; snprintf(key, sizeof(key), "slot1:%s", slot_code);
+        if (!a->valid && slot_state == 2 && slot_code[0] && !strcmp(key, g->path)) {
             memcpy(a->pixels, slot_pixels, sizeof(a->pixels));
             a->valid = true;
         }
+        snprintf(title, sizeof(title), "%s", g->title);
     } else if (g->kind == ACT_NDS || g->kind == ACT_EXTERNAL) {
-        char title[ROM_TITLE_SIZE];
         a->valid = rom_banner_read(g->path, a->pixels, title);
-        if (a->valid && title[0]) {
-            char *last = strrchr(title, '\n');
-            if (last) { snprintf(a->publisher, sizeof(a->publisher), "%s", last + 1); *last = 0; }
-            if (title[0]) {
-                for (char *p = title; *p; p++) if (*p == '\n') *p = ' ';
-                snprintf(a->name, sizeof(a->name), "%.127s", title);
-            }
+    }
+    if (title[0]) {
+        char *last = strrchr(title, '\n');
+        if (last) { snprintf(a->publisher, sizeof(a->publisher), "%s", last + 1); *last = 0; }
+        if (title[0]) {
+            for (char *p = title; *p; p++) if (*p == '\n') *p = ' ';
+            snprintf(a->name, sizeof(a->name), "%.127s", title);
         }
     }
     return a;

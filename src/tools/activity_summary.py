@@ -8,7 +8,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-RECORD = struct.Struct('<7I256s128s100x')
+RECORD = struct.Struct('<7I256s128s100s')
 MAGIC = 0x31544341
 
 
@@ -31,12 +31,19 @@ def read_sessions(path):
             if len(block) != RECORD.size:
                 print('Incomplete final record ignored.', file=sys.stderr)
                 break
-            magic, session, start, seconds, kind, state, check, raw_path, raw_title = RECORD.unpack(block)
+            magic, session, start, seconds, kind, state, check, raw_path, raw_title, reserved = RECORD.unpack(block)
             if magic != MAGIC or not 1 <= kind <= 4 or not 1 <= state <= 3 or check != seconds ^ 0xffffffff:
                 print('Invalid record ignored.', file=sys.stderr)
                 continue
             key = raw_path.split(b'\0', 1)[0].decode('utf-8', 'replace')
             title = raw_title.split(b'\0', 1)[0].decode('utf-8', 'replace')
+            if kind == 3 and reserved[92:96] == b'CID1':
+                code = reserved[96:100]
+                if all(48 <= value <= 57 or 65 <= value <= 90 for value in code):
+                    key = 'slot1:' + code.decode('ascii')
+            lines = title.splitlines()
+            if len(lines) > 1:
+                title = ' '.join(lines[:-1])
             identity = (session, start, key)
             if not key or identity in seen:
                 continue

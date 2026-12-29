@@ -105,7 +105,7 @@ COLD static bool secure_command(slot_read_t *s, u8 op, u32 block, u32 flags, boo
     }
     return transfer(flags | size, (u8 *)cmd, NULL, 0);
 }
-COLD static bool read_banner(slot_read_t *s)
+COLD static bool read_banner(slot_read_t *s, slot1_info_t *info)
 {
     u32 id;
     if (!command(CARD_CMD_DUMMY, 0, FLAGS | CARD_BLK_SIZE(1), NULL, 0) ||
@@ -113,6 +113,8 @@ COLD static bool read_banner(slot_read_t *s)
         !command(CARD_CMD_HEADER_READ, 0, FLAGS | CARD_BLK_SIZE(1), s->header, 0x200)) return false;
     u8 *h = (u8 *)s->header;
     if (swiCRC16(0xffff, h, 0x15e) != (h[0x15e] | h[0x15f] << 8)) return false;
+    memcpy(info->gamecode, h + 12, 4);
+    memcpy(info->header_title, h, 12);
     u32 offset = s->header[0x68 / 4];
     if (offset < 0x8000 || offset > 0x7ffff000) return false;
     u32 flags = (s->header[0x60 / 4] & ~(CARD_BLK_SIZE(7) | CARD_ACTIVATE));
@@ -148,8 +150,9 @@ COLD static bool read_banner(slot_read_t *s)
     memmove(s->banner, (u8 *)s->banner + (offset - base), 0x840);
     return true;
 }
-COLD bool slot1_banner(uint16_t *pixels, char *title)
+COLD bool slot1_banner(uint16_t *pixels, char *title, slot1_info_t *info)
 {
+    memset(info, 0, sizeof(*info));
     if (!slot1_present()) return false;
     slot_read_t *s = malloc(sizeof(*s));
     if (!s) return false;
@@ -162,7 +165,7 @@ COLD bool slot1_banner(uint16_t *pixels, char *title)
         REG_ROMCTRL = 0; REG_AUXSPICNT = 0;
         ok = wait_frames(25);
         REG_ROMCTRL = CARD_nRESET;
-        if (ok) ok = read_banner(s);
+        if (ok) ok = read_banner(s, info);
     }
     REG_ROMCTRL = 0; REG_AUXSPICNT = 0;
     disableSlot1();
@@ -171,7 +174,7 @@ COLD bool slot1_banner(uint16_t *pixels, char *title)
     if (ok && (!title[0] || title[0] == '\n')) {
         memcpy(title, s->header, 12); title[12] = 0;
     }
-    BOOTLOG("SLOT1_BANNER", "ok=%d present=%d", ok, slot1_present());
+    BOOTLOG("SLOT1_BANNER", "ok=%d present=%d gamecode=%.4s", ok, slot1_present(), info->gamecode);
     free(s);
     return ok;
 }

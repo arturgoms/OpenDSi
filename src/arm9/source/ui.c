@@ -927,6 +927,7 @@ static char clk[32];
 static int slot_state = -1; // unknown, empty, present without banner, banner available
 static u16 slot_pixels[ROM_ICON_SIZE * ROM_ICON_SIZE];
 static char slot_title[ROM_TITLE_SIZE];
+static char slot_code[5];
 static void upd_icon(u16 *fb, box_t b, bool sel, u16 c);
 __attribute__((noinline, section(".latez"))) static void home_item(u16 *fb, int i, bool sel)
 {
@@ -970,8 +971,13 @@ __attribute__((noinline, section(".latez"))) static void home_slot_refresh(void)
     bool present = slot1_present();
     if (slot_state >= 0 && present == (slot_state > 0)) return;
     slot_state = present ? 1 : 0;
-    slot_title[0] = 0;
-    if (present && slot1_banner(slot_pixels, slot_title)) slot_state = 2;
+    slot_title[0] = slot_code[0] = 0;
+    if (present) {
+        slot1_info_t info;
+        if (slot1_banner(slot_pixels, slot_title, &info)) slot_state = 2;
+        if (!slot_title[0]) snprintf(slot_title, sizeof(slot_title), "%s", info.header_title);
+        activity_slot_code(info.gamecode, info.header_title, slot_title, slot_code);
+    }
     if (slot_state == 2 && !slot_title[0]) snprintf(slot_title, sizeof(slot_title), "Game card");
     home_item(bot_buf, 6, false);
     home_rdy &= ~(1u << 6);

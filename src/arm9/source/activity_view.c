@@ -19,9 +19,11 @@ COLD void activity_view_free(activity_view_t *view)
 
 COLD static activity_game_t *find_game(activity_view_t *view, const activity_record_t *r)
 {
+    char key[256];
+    activity_game_key(r, key, sizeof(key));
     for (size_t i = 0; i < view->count; i++) {
         activity_game_t *g = view->games + i;
-        if (g->kind == r->kind && !strcmp(g->path, r->path)) return g;
+        if (g->kind == r->kind && !strcmp(g->path, key)) return g;
     }
     if (view->count == view->capacity) {
         size_t cap = view->capacity ? view->capacity * 2 : 16;
@@ -34,7 +36,7 @@ COLD static activity_game_t *find_game(activity_view_t *view, const activity_rec
     activity_game_t *g = view->games + view->count++;
     memset(g, 0, sizeof(*g));
     g->kind = r->kind;
-    snprintf(g->path, sizeof(g->path), "%s", r->path);
+    snprintf(g->path, sizeof(g->path), "%s", key);
     snprintf(g->title, sizeof(g->title), "%s", r->title);
     g->first = r->started;
     return g;
@@ -76,8 +78,9 @@ COLD void activity_view_load(activity_view_t *view, uint32_t day)
         if (r.started < g->first) g->first = r.started;
         uint64_t end = (uint64_t)r.started + r.seconds;
         uint32_t last = end > UINT32_MAX ? UINT32_MAX : (uint32_t)end;
+        if (r.title[0] && (!g->title[0] || (g->kind == ACT_SLOT && last >= g->last)))
+            snprintf(g->title, sizeof(g->title), "%s", r.title);
         if (last > g->last) g->last = last;
-        if (!g->title[0] && r.title[0]) snprintf(g->title, sizeof(g->title), "%s", r.title);
     }
     fclose(f);
 }
