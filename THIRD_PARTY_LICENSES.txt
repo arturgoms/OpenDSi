@@ -278,3 +278,8 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+
+Slot-1 cartridge banner reader: adapted from TWiLightMenu universal/source/read_card.c,
+universal/source/encryption.c and universal/include/key1.h (NitroHax, Michael
+"Chishm" Chisholm, copyright 2008, GPL-3.0-or-later).
+https://github.com/DS-Homebrew/TWiLightMenu

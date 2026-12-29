@@ -20,6 +20,7 @@
 #include <time.h>
 #include "ui_gfx.h"
 #include "rom_icon.h"
+#include "slot1.h"
 #include "net.h"
 #include "crash.h"
 #include "telemetry.h"
@@ -921,6 +922,9 @@ static const char *const tile_name[3] = { "NDS", "GBA", "SD CARD" };
 static bool home_new;                   // the update button is shown
 static box_t home_box(int i) { return i == 5 ? (box_t){ 217, 3, 32, 25 } : (i < 3 || i == 6) ? (box_t){ 5 + (i == 6 ? 2 : i == 2 ? 3 : i) * 62, 30, 60, 98 } : (box_t){ i == 3 ? 8 : 131, 138, 117, 34 }; }
 static char clk[32];
+static int slot_state = -1; // unknown, empty, present without banner, banner available
+static u16 slot_pixels[ROM_ICON_SIZE * ROM_ICON_SIZE];
+static char slot_title[ROM_TITLE_SIZE];
 static void upd_icon(u16 *fb, box_t b, bool sel, u16 c);
 __attribute__((noinline, section(".latez"))) static void home_item(u16 *fb, int i, bool sel)
 {
@@ -929,11 +933,19 @@ __attribute__((noinline, section(".latez"))) static void home_item(u16 *fb, int 
     if (i == 5) { if (home_new) upd_icon(fb, b, sel, ic); return; }
     pixel_panel(fb, b.x, b.y, b.w, b.h, sel);
     if (i < 3 || i == 6) {
-        pixel_symbol(fb, i == 6 ? 7 : i, b.x + (b.w - 48) / 2, b.y + 12, 3, ic);
+        if (i == 6 && slot_state == 2) draw_rom_icon(fb, slot_pixels, b.x + (b.w - 32) / 2, b.y + 20);
+        else pixel_symbol(fb, i == 6 ? 7 : i, b.x + (b.w - 48) / 2, b.y + 12, 3, i == 6 && slot_state == 0 ? C_SOFT : ic);
         if (i == 2) {
             pixel_center(fb, b.x + b.w / 2, b.y + 65, "SD", 2, tc);
             pixel_center(fb, b.x + b.w / 2, b.y + 83, "CARD", 1, tc);
-        } else pixel_center(fb, b.x + b.w / 2, b.y + 73, i == 6 ? "SLOT-1" : tile_name[i], i == 6 ? 1 : 2, tc);
+        } else if (i == 6) {
+            pixel_center(fb, b.x + b.w / 2, b.y + 65, "SLOT-1", 1, tc);
+            char label[ROM_TITLE_SIZE];
+            snprintf(label, sizeof(label), "%s", slot_state == 2 ? slot_title : slot_state == 0 ? "Empty" : "Card");
+            label[strcspn(label, "\n")] = 0;
+            fit(&ui_font_xs, label, b.w - 6);
+            text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 79, 12, label, tc);
+        } else pixel_center(fb, b.x + b.w / 2, b.y + 73, tile_name[i], 2, tc);
     } else {
         const char *title = i == 3 ? "UPLOAD" : "SETTINGS";
         int width = 16 + 7 + pixel_width(title, 1);
@@ -951,6 +963,29 @@ static void home_sel(int i)
     for (int y = b.y; y < b.y + b.h; y++) memcpy(sel_buf + y * 256 + b.x, bot_buf + y * 256 + b.x, (size_t)b.w * 2);
     home_item(sel_buf, i, true);
 }
+__attribute__((noinline, section(".latez"))) static void home_slot_refresh(void)
+{
+    bool present = slot1_present();
+    if (slot_state >= 0 && present == (slot_state > 0)) return;
+    slot_state = present ? 1 : 0;
+    slot_title[0] = 0;
+    if (present && slot1_banner(slot_pixels, slot_title)) slot_state = 2;
+    if (slot_state == 2 && !slot_title[0]) snprintf(slot_title, sizeof(slot_title), "Game card");
+    home_item(bot_buf, 6, false);
+    home_rdy &= ~(1u << 6);
+    home_sel(6);
+    box_t b = home_box(6);
+    bot_rows(b.y, b.y + b.h);
+}
+
+__attribute__((noinline, section(".latez"))) static void home_slot_top(int selected)
+{
+    top_home();
+    if (selected == 6 && slot_state == 2) {
+        top_item("Slot-1", "Game card", 1, false, slot_pixels, slot_title);
+    }
+}
+
 static void home_clock(void)
 {
     pixel_rect(bot_buf, 0, 0, 256, 28, pixel_bg());
@@ -1049,8 +1084,9 @@ int ui_home(bool intro)
     pre_begin();
     ui_where = 1; sel_box.h = 0;
     home_bot(fd.sel);
+    home_slot_refresh();
     fd.t = FADE; fd.old = fd.sel;
-    top_home();
+    home_slot_top(fd.sel);
     int was = 0;
     for (u32 tick = 0;; tick++) {
         vb_wait();
@@ -1077,13 +1113,19 @@ int ui_home(bool intro)
         home_sel(n); sel_box = home_box(n);
         PT(7, fade_go(&fd, n, home_box));
         if (hit >= 0 || (k & KEY_A)) { while (fd.t < FADE) { vb_wait(); fade_go(&fd, n, home_box); }
-            if (n == 6) { if (ui_slot1() == -2) return UI_POLL; fd.sel = fd.old = 6; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(6); top_home(); continue; }
+            if (n == 6) { if (ui_slot1() == -2) return UI_POLL; fd.sel = fd.old = 6; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(6); home_slot_top(6); continue; }
             if (n == 5) { if (ui_update(false) == -2) return UI_POLL; fd.sel = fd.old = 0; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(0); top_home(); continue; }
             return n == 3 ? UI_UPLOAD : n == 4 ? UI_SETTINGS : n; }   // one touch opens
         if (k & KEY_START) return UI_SETTINGS;
         if (!home_new && upd_state == UPS_NEW) { home_bot(n); continue; }            // an update was found: its button appears
         if (home_rdy != (1u << HN) - 1 && fd.t >= FADE) for (int i = 0; i < HN; i++) if (!(home_rdy >> i & 1)) { home_sel(i); break; }   // the others, one per picture
         if ((k & KEY_Y) && net_dev()) return UI_TOOLS;
+        if (tick % 30 == 0) {
+            int previous = slot_state;
+            home_slot_refresh();
+            if (n == 6 && previous != slot_state) home_slot_top(n);
+        }
+        if (s != n && (s == 6 || n == 6)) home_slot_top(n);
         if (tick % 30 == 15) { char c[32]; clock_text(c, sizeof(c)); if (strcmp(c, clk)) PT(9, home_clock()); }   // the minute changed
         top_tick();
         static int still; still = keysHeld() ? 0 : still + 1;

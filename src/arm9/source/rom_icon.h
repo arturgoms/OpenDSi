@@ -48,25 +48,10 @@ static inline bool rom_title_decode(const uint8_t *data, unsigned count, char *t
     return words;
 }
 
-static inline bool rom_banner_read(const char *path, uint16_t pixels[1024], char title[ROM_TITLE_SIZE])
+static inline bool rom_banner_decode(const uint8_t *banner, size_t length, uint16_t pixels[1024], char title[ROM_TITLE_SIZE])
 {
     title[0] = 0;
-    FILE *file = fopen(path, "rb");
-    if (!file) return false;
-
-    uint8_t offset[4], banner[0x840];
-    size_t length = 0;
-    bool ok = fseek(file, 0x68, SEEK_SET) == 0 &&
-              fread(offset, 1, sizeof(offset), file) == sizeof(offset);
-    if (ok) {
-        uint32_t pos = (uint32_t)offset[0] | (uint32_t)offset[1] << 8 |
-                       (uint32_t)offset[2] << 16 | (uint32_t)offset[3] << 24;
-        ok = pos >= 0x200 && pos <= 0x7fffffffu - sizeof(banner) &&
-             fseek(file, (long)pos, SEEK_SET) == 0;
-        if (ok) length = fread(banner, 1, sizeof(banner), file);
-    }
-    fclose(file);
-    if (!ok || length < 0x240) return false;
+    if (length < 0x240) return false;
 
     unsigned version = banner[0] | (unsigned)banner[1] << 8;
     if (version != 1 && version != 2 && version != 3 && version != 0x103) return false;
@@ -107,4 +92,25 @@ static inline bool rom_banner_read(const char *path, uint16_t pixels[1024], char
         }
     }
     return true;
+}
+
+static inline bool rom_banner_read(const char *path, uint16_t pixels[1024], char title[ROM_TITLE_SIZE])
+{
+    title[0] = 0;
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+
+    uint8_t offset[4], banner[0x840];
+    size_t length = 0;
+    bool ok = fseek(file, 0x68, SEEK_SET) == 0 &&
+              fread(offset, 1, sizeof(offset), file) == sizeof(offset);
+    if (ok) {
+        uint32_t pos = (uint32_t)offset[0] | (uint32_t)offset[1] << 8 |
+                       (uint32_t)offset[2] << 16 | (uint32_t)offset[3] << 24;
+        ok = pos >= 0x200 && pos <= 0x7fffffffu - sizeof(banner) &&
+             fseek(file, (long)pos, SEEK_SET) == 0;
+        if (ok) length = fread(banner, 1, sizeof(banner), file);
+    }
+    fclose(file);
+    return ok && rom_banner_decode(banner, length, pixels, title);
 }
