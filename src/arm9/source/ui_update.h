@@ -10,9 +10,9 @@ static void upd_page(const char *l)
     const char *ln[] = { l, "", "", "Do not turn the DSi off." };
     msg_page("Update", ln, 4);
 }
+static const char *const upd_errors[] = { "", "No Wi-Fi connection. Try again.", "HTTPS connection failed.", "The file is not there. Try again later.", "The SD card did not take the file.", "The file is damaged. Try again.", "The update signature is invalid.", "You stopped it." };
 static int ui_update(bool test)                                          // -2: work for the caller, else 0
 {
-    static const char *const why[] = { "", "No Wi-Fi connection. Try again.", "HTTPS connection failed.", "The file is not there. Try again later.", "The SD card did not take the file.", "The file is damaged. Try again.", "The update signature is invalid.", "You stopped it." };
     char a[48], b[48]; const char *l[] = { a, b, "Your games and saves stay." };
     snprintf(a, sizeof(a), "Version %s is available.", upd_ver); snprintf(b, sizeof(b), "You have version %s.", OPENUI_VERSION);
     if (!test) { int r = ask("Update", l, 3, "Update now", "Later"); if (r) return r == -2 ? -2 : 0; }
@@ -37,8 +37,33 @@ static int ui_update(bool test)                                          // -2: 
         BOOTLOG("UPDATE", "restart version=%s", upd_ver); tm_flush();
         ui_restart_self(); systemReboot(); for (;;) { crash_main_beat++; swiWaitForVBlank(); }
     }
-    const char *f[] = { "OpenDSi is not changed.", why[upd_err & 7] };
+    const char *f[] = { "OpenDSi is not changed.", upd_errors[upd_err & 7] };
     return test ? 0 : ask("Update", f, 2, "OK", NULL) == -2 ? -2 : 0;
+}
+__attribute__((noinline, section(".latez"))) static int ui_check_updates(void)
+{
+    if (upd_busy()) {
+        const char *const l[] = { "Already checking for updates.", "Try again in a moment." };
+        return ask("Update", l, 2, "OK", NULL) == -2 ? -2 : 0;
+    }
+    if (!upd_check_now(self_path)) {
+        const char *const l[] = { "Update check could not start." };
+        return ask("Update", l, 1, "OK", NULL) == -2 ? -2 : 0;
+    }
+    const char *const checking[] = { "Checking for updates..." };
+    msg_page("Update", checking, 1);
+    u_button("Cancel");
+    while (upd_busy()) {
+        vb_wait(); top_tick(); crash_poll(); keys_read();
+        if (u_pressed()) { upd_stop(); return 0; }
+    }
+    if (upd_err) {
+        const char *const l[] = { "Could not check for updates.", upd_errors[upd_err & 7] };
+        return ask("Update", l, 2, "OK", NULL) == -2 ? -2 : 0;
+    }
+    if (upd_state == UPS_NEW) return ui_update(false);
+    const char *const current[] = { "You are up to date.", "OpenUI " OPENUI_VERSION };
+    return ask("Update", current, 2, "OK", NULL) == -2 ? -2 : 0;
 }
 static void test_update(void)                                         // UITEST 4: as if the player presses the button
 {

@@ -982,6 +982,7 @@ static int home_touch(void)
 
 static char self_path[200];
 static int ui_update(bool test);
+static int ui_check_updates(void);
 static bool setup_needed(void);
 static void pre_begin(void);
 static int ui_setup(void);

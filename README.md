@@ -46,7 +46,7 @@ Found a problem? [Open an issue](https://github.com/HorrorPills/OpenDSi/issues/n
 
 This fork checks GitHub releases in [arturgoms/OpenDSi](https://github.com/arturgoms/OpenDSi/releases) using its own RSA signing key.
 Install the fork's current `OpenDSi.nds` once on the SD card, connect the DSi to Wi-Fi, and enable **Look for updates** in Settings.
-A newer signed release appears as a download icon on the home screen.
+A newer signed release appears as a download icon on the home screen. You can also select **Check for updates** in Settings to check immediately.
 
 Fork releases use the upstream version followed by the revision in `src/common/openui_version.h` (for example, `0.5.8.1`).
 For a new release, increment the revision and build the ROM. Package it using the matching full version, with the private key kept locally and ignored by Git:

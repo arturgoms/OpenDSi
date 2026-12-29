@@ -377,22 +377,22 @@ __attribute__((noinline, section(".latez"))) int ui_settings(ui_setting_t *it, i
     ui_video(); polled = false; top_home();
     static int sel;
     for (;;) {
-        row_t r[11]; memset(r, 0, sizeof(r));
+        row_t r[12]; memset(r, 0, sizeof(r));
         for (int i = 0; i < n; i++) { snprintf(r[i].label, 34, "%s", it[i].label); snprintf(r[i].val, 36, "%s", it[i].suffix); r[i].num = it[i].val; r[i].min = it[i].min; r[i].max = it[i].max; r[i].step = it[i].step; r[i].apply = it[i].apply; }
         static const char *const dk[] = { "Off", "On", "At night" };
-        const char *const lb[] = { "Dark mode", "Accent color", "Game view", "Wi-Fi", "Region", "Look for updates", "Crash reports", "SD card test" };
-        const char *const vl[] = { dk[ui_dark % 3], accents[ui_accent].name, ui_grid ? "Grid" : "List", net_ui_ssid(), clock_zones[clock_zone()].name, upd_off ? "Off" : "On", rep_on == 1 ? "On" : "Off", "Start" };
-        for (int i = 0; i < 8; i++) { snprintf(r[n + i].label, 34, "%s", lb[i]); snprintf(r[n + i].val, 36, "%s", vl[i]); }
+        const char *const lb[] = { "Dark mode", "Accent color", "Game view", "Wi-Fi", "Region", "Look for updates", "Check for updates", "Crash reports", "SD card test" };
+        const char *const vl[] = { dk[ui_dark % 3], accents[ui_accent].name, ui_grid ? "Grid" : "List", net_ui_ssid(), clock_zones[clock_zone()].name, upd_off ? "Off" : "On", "Start", rep_on == 1 ? "On" : "Off", "Start" };
+        for (int i = 0; i < 9; i++) { snprintf(r[n + i].label, 34, "%s", lb[i]); snprintf(r[n + i].val, 36, "%s", vl[i]); }
         r[n + 1].swatch = accent_swatch(ui_accent);
-        int cnt = n + 8, i = list_run("Settings", "LEFT / RIGHT: change    A: open    B: back", r, &cnt, sel, NULL);
+        int cnt = n + 9, i = list_run("Settings", "LEFT / RIGHT: change    A: open    B: back", r, &cnt, sel, NULL);
         if (i < 0) return i == -2 ? UI_POLL : UI_BACK;
         sel = i;
         i -= n;
         if (!i) { ui_dark = (ui_dark + 1) % 3; ui_video(); top_home(); continue; }
         if (i == 2) { ui_grid = !ui_grid; continue; }
         if (i == 5) { upd_off = !upd_off; continue; }
-        if (i == 6) { rep_set(rep_on == 1 ? 2 : 1); continue; }
-        if ((i == 1 ? accent_run() : i == 3 ? wifi_run() : i == 4 ? region_run() : sdtest_run()) == -2) return UI_POLL;
+        if (i == 7) { rep_set(rep_on == 1 ? 2 : 1); continue; }
+        if ((i == 1 ? accent_run() : i == 3 ? wifi_run() : i == 4 ? region_run() : i == 6 ? ui_check_updates() : sdtest_run()) == -2) return UI_POLL;
     }
 }
 

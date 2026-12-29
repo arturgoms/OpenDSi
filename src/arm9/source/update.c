@@ -200,10 +200,11 @@ __attribute__((noinline, section(".latez"))) static void reports(upd_fn_t fn, up
     }
     free(o);
 }
+enum { CHECK_AUTO, INSTALL_UPDATE, CHECK_MANUAL };
 static int thread(void *arg)
 {
-    bool inst = arg != NULL, found = false; int r = UE_STOP; void *mod = NULL; upd_api_t *a = NULL; upd_fn_t fn; u32 t0 = tm_ms();
-    if (inst) {
+    bool inst = (uintptr_t)arg == INSTALL_UPDATE, manual = (uintptr_t)arg == CHECK_MANUAL, found = false; int r = UE_STOP; void *mod = NULL; upd_api_t *a = NULL; upd_fn_t fn; u32 t0 = tm_ms();
+    if (inst || manual) {
         // The home screen powers off Wi-Fi on idle. Rejoin before any SD writes.
         if (!net_update_wake()) { r = UE_NET; goto end; }
         while (!stop && !net_online() && !net_off_or_failed() && tm_ms() - t0 < 45000) {
@@ -211,7 +212,7 @@ static int thread(void *arg)
             rest();
         }
         if (stop || !net_online()) { r = stop ? UE_STOP : UE_NET; goto end; }
-        upd_state = UPS_LOAD;
+        if (inst) upd_state = UPS_LOAD;
     } else {
         while (!stop && !(net_online() && clock_state()) && tm_ms() - t0 < 120000) rest();       // after the clock: one after the other
         if (stop || !net_online()) goto end;
@@ -223,17 +224,23 @@ static int thread(void *arg)
         *a = (upd_api_t){ .dial = u_dial, .send = u_send, .recv = u_recv, .hang = u_hang, .sink = u_sink, .back = u_back, .mem = a + 1, .repo = OPENUI_UPDATE_REPO };
         for (int i = 0; i < 8; i++) { a->seed[i] = tm_us() * 2654435761u ^ (u32)time(NULL) ^ (u32)REG_VCOUNT << 20 ^ crash_main_beat << i; rest(); }
         t0 = tm_ms(); api_size = &a->size;
-        r = inst ? install(fn, a) : upd_off ? UE_OK : fn(a, UPD_LATEST);
+        r = inst ? install(fn, a) : (manual || !upd_off) ? fn(a, UPD_LATEST) : UE_OK;
         upd_size = a->size;
         if (!inst && !r && newer(a->ver, OPENUI_VERSION)) { strcpy(upd_ver, a->ver); found = true; }
         BOOTLOG("UPDATE", "%s result=%d http=%d tls=%d version=%.15s bytes=%lu ms=%lu", inst ? "install" : "check", r, a->status, a->tls, a->ver, (unsigned long)upd_got, (unsigned long)(tm_ms() - t0));
-        if (!inst && rep_on == 1) reports(fn, a);
+        if (!inst && !manual && rep_on == 1) reports(fn, a);
     } else BOOTLOG("UPDATE", "module=%d memory=%d self=%s", fn != NULL, a != NULL, self);
     api_size = NULL; free(a); free(mod);
 end:
     if (inst) { if (stop) r = UE_STOP; if (r && upd_state != UPS_CONNECT) remove(PART); upd_err = r; upd_state = r ? UPS_FAIL : UPS_DONE; }
+    if (manual) {
+        upd_err = stop ? UE_STOP : r;
+        if (!upd_err) {
+            upd_state = found ? UPS_NEW : UPS_NONE;
+            if (!found) upd_ver[0] = 0;
+        }
+    } else if (!stop && found) upd_state = UPS_NEW;
     run = false;
-    if (!stop && found) upd_state = UPS_NEW;
     return 0;
 }
 static bool begin(void *arg)
@@ -248,8 +255,15 @@ void upd_check(const char *path)
 {
     static bool once;
     if (once || (upd_off && rep_on != 1) || !isDSiMode() || !path[0] || !net_ui_state()) return;      // Wi-Fi is off: nothing to ask
-    self = path; once = begin(NULL);
+    self = path; once = begin((void *)(uintptr_t)CHECK_AUTO);
 }
 bool upd_busy(void) { return run; }
-bool upd_install(void) { upd_got = upd_size = 0; upd_state = UPS_CONNECT; if (begin((void *)(uintptr_t)1)) return true; upd_err = UE_CARD; upd_state = UPS_FAIL; return false; }
+__attribute__((noinline, section(".latez"))) bool upd_check_now(const char *path)
+{
+    if (run || !isDSiMode() || !path[0]) return false;
+    self = path;
+    upd_err = UE_OK;
+    return begin((void *)(uintptr_t)CHECK_MANUAL);
+}
+bool upd_install(void) { upd_got = upd_size = 0; upd_state = UPS_CONNECT; if (begin((void *)(uintptr_t)INSTALL_UPDATE)) return true; upd_err = UE_CARD; upd_state = UPS_FAIL; return false; }
 void upd_stop(void) { stop = true; for (u32 t = tm_ms(); run && tm_ms() - t < 3000;) rest(); }

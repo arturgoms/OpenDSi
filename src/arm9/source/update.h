@@ -10,5 +10,6 @@ extern volatile uint32_t upd_got, upd_size;
 extern int upd_err;                      // UE_... (updater/upd.h)
 bool upd_busy(void);                    // keep the radio awake during the background check
 void upd_check(const char *self);        // once per start, in the background. self: the file of this program
+bool upd_check_now(const char *self);   // explicit check; works independently of automatic checks
 bool upd_install(void);                  // in the background, after UPS_NEW or UPS_FAIL: UPS_CONNECT, UPS_LOAD, UPS_CHECK, then UPS_DONE (restart now) or UPS_FAIL
 void upd_stop(void);                     // before a game, or the player stops the download

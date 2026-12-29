@@ -126,7 +126,13 @@ bad:
 static int latest(upd_api_t *a)                                 // github.com sends the address of the newest release: .../releases/tag/0.5.1
 {
     mem_t *m = M; char *e = m->loc + sizeof m->loc - 1; uint32_t len; int err;
-    add(add(add(m->loc, e, "https://github.com"), e, a->repo), e, "/releases/latest");
+    // A fresh query avoids stale release redirects when the user checks again.
+    char nonce[9];
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 8; i++) nonce[i] = hex[(a->seed[0] >> (i * 4)) & 15];
+    nonce[8] = 0;
+    char *q = add(add(add(m->loc, e, "https://github.com"), e, a->repo), e, "/releases/latest?openui=");
+    add(q, e, nonce);
     int s = request(a, "HEAD ", &len, &err);
     if (s >= 0) a->hang(s);
     if (s != -1) return s >= 0 ? UE_HTTP : err;
