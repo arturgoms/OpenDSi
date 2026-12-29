@@ -181,6 +181,19 @@ void spi_cb(uint8_t *rec, uint32_t k)
 }
 // Interrupts are off. 1: work left, call again; 0: nothing to do.
 static uint32_t steps;
+static uint32_t activity_last;
+static cardext_t activity_extent;
+static void activity_job(uint32_t state)
+{
+    activity_record_t *r = (activity_record_t *)CARD_ACTIVITY;
+    if (!SH->activity_sector || r->magic != ACTIVITY_MAGIC) return;
+    r->seconds = SH->vbl7 / 60;
+    r->seconds_check = ~r->seconds;
+    r->state = state;
+    activity_last = SH->vbl7;
+    activity_extent = (cardext_t){0, SH->activity_sector, 1};
+    job(&activity_extent, 1, 0, 1, (uint8_t *)r, 1);
+}
 int step(void)
 {
     static uint32_t lines;
@@ -226,6 +239,9 @@ int step(void)
         if (i * 32 + b < SH->sav_sectors) job(SH->sav, SH->sav_exts, i * 32 + b, n, SV + (i * 32 + b) * 512, 1);
         SH->sv_flush++;
         return 1;
+    }
+    if (SH->activity_sector && (activity_last ? SH->vbl7 - activity_last >= 3600 : SH->vbl7 >= 60) && !leaving) {
+        activity_job(ACT_CHECKPOINT); return 1;
     }
     return 0;
 }
@@ -292,6 +308,7 @@ static void leave(void)
     if (leaving++) restart();                                          // the way out itself failed
     open_ = 0;
     drain(180);                                                        // the last SD work: also the save
+    if (SH->activity_sector) { activity_job(ACT_MEASURED); drain(120); }
     if (SH->test && !SH->log_exts) {
         SH->p3[0] = R32(0x04000210); SH->p3[1] = R32(0x04000214);
         put_file(0, 1, CARD_SH); put_file(1, 64, CARD_TRACE); put_file(65, CARD_SHOT_N / 512, CARD_SHOT);

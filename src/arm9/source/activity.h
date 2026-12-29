@@ -1,0 +1,17 @@
+#pragma once
+#include <stdbool.h>
+#include <stdio.h>
+#include "../../common/activity_record.h"
+#define ACTIVITY_LOG "/OpenDSi/activity.v1"
+#define ACTIVITY_PENDING "/OpenDSi/activity.pending"
+extern bool activity_track_nds;
+// Pending record survives a power cycle. The card engine updates its sector.
+bool activity_begin(unsigned kind, const char *path, const char *title);
+bool activity_begin_slot(const char *self_path);
+void activity_finish(uint32_t seconds);
+void activity_checkpoint(uint32_t seconds);
+void activity_cancel(void);
+void activity_recover(void);
+bool activity_pending(activity_record_t *record);
+bool activity_valid(const activity_record_t *r);
+uint32_t activity_nds_begin(const char *path, bool card_engine, void *buffer);

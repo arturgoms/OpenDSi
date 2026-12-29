@@ -471,17 +471,20 @@ void ui_restart_self(void) { uintptr_t at = 0x02000800; asm("" : "+r"(at)); ui_r
 // Start the cartridge loader through Unlaunch, with clean boot state.
 __attribute__((noinline, section(".latez"))) static int ui_slot1(void)
 {
-    const char *path = "/slot1launch.dsi";
+    const char *path = "/roms/nds/slot1-activity.nds";
     struct stat st;
     if (!isDSiMode()) {
         const char *const l[] = { "Slot-1 requires DSi mode." };
         return ask("Slot-1", l, 1, "OK", NULL) == -2 ? -2 : 0;
     }
+    bool experiment = !stat(path, &st) && S_ISREG(st.st_mode);
+    if (!experiment) path = "/slot1launch.dsi";
     if (stat(path, &st) || !S_ISREG(st.st_mode)) path = "/_nds/TWiLightMenu/slot1launch.srldr";
     if (stat(path, &st) || !S_ISREG(st.st_mode)) {
         const char *const l[] = { "Slot-1 launcher missing.", "Install slot1launch.dsi on the SD." };
         return ask("Slot-1", l, 2, "OK", NULL) == -2 ? -2 : 0;
     }
+    if (experiment && slot1_present()) activity_begin_slot(self_path);
     upd_stop();
     net_shutdown();
     BOOTLOG("SLOT1", "loader=%s", path);

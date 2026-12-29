@@ -291,7 +291,10 @@ static void do_get(conn_t *c, const char *q)
 {
     char p[LONGP], h[200];
     struct stat st;
-    const bool lg = false;
+    char requested[64];
+    bool lg = arg_get(q, "path", requested, sizeof(requested)) &&
+        (!strcmp(requested, "/OpenDSi/activity.v1") || !strcmp(requested, "/OpenDSi/slot1-activity.log"));
+    if (lg) snprintf(p, sizeof(p), UP_ROOT "%s", requested);
     if ((!lg && !path_ok(q, false, p)) || stat(p, &st) || S_ISDIR(st.st_mode)) { answer(c, "404 Not Found", "text/plain", "Not found", 9); return; }
     char *buf = memalign(32, BLK);
     int f = buf ? open(p, O_RDONLY) : -1;

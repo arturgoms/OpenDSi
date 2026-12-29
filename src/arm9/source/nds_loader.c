@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "activity.h"
 #include "report.h"
 #include "nds_patch.h"
 #include "../../common/odsi_shared.h"
@@ -809,6 +810,10 @@ static bool nds_boot_run(const char *path, bool dry_run, nds_result_t *r)
     }
 
     // ---- point of no return ----
+    if (activity_track_nds) {
+        uint32_t sector = activity_nds_begin(path, ok_card, (void *)CARD_ACTIVITY);
+        if (ok_card) SH->activity_sector = sector;
+    }
     // Stop Wi-Fi: the next program must find the radio in a clean state.
     // Before NDS_JUMP: that line must stay the last one (PREV_SESSION check).
     net_shutdown();

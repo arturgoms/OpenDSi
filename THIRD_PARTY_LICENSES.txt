@@ -283,3 +283,8 @@ Slot-1 cartridge banner reader: adapted from TWiLightMenu universal/source/read_
 universal/source/encryption.c and universal/include/key1.h (NitroHax, Michael
 "Chishm" Chisholm, copyright 2008, GPL-3.0-or-later).
 https://github.com/DS-Homebrew/TWiLightMenu
+
+Optional Slot-1 activity experiment: Simple DS Slot-1 Launcher, Lorenzooone
+(copyright 2024), GPL-3.0-or-later. Source base and license:
+https://github.com/Lorenzooone/Simple-DS-Slot-1-Launcher/tree/4c0d93a6ff7bde39f27300608ef94779d931826c
+The corresponding modifications and build script are in src/tools/slot1_activity.

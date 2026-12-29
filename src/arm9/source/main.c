@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#include "activity.h"
 #include "../../common/odsi_shared.h"
 #include "crash.h"
 #include "gba.h"
@@ -546,7 +547,9 @@ static void run_gba_inner(const char *path, bool examine_only, uint32_t frames)
         set_msg("Exit: hold L+R+START+SELECT.");
         draw_top();
         if (play_wifi_off) net_pause();
-        ok = gba_fits(g.size, &r) && gba_play(path, st, play_frames, &r);   // T277
+        if (ui_run) activity_begin(ACT_GBA, path, NULL);
+        ok = gba_fits(g.size, &r) && gba_play(path, st, play_frames, &r);
+        if (ui_run) { if (r.frames) activity_finish((r.real_ms + 500) / 1000); else activity_cancel(); }   // T277
         // The save and the logs are on the SD now (run_common: save_flush,
         // tm_defer). With the radio off during the game, restart instead of the
         // radio rejoin (the ARM7 stops seen 2026-11-30 came in that rejoin).
@@ -591,7 +594,10 @@ static void run_file(const char *path, bool examine_only)
     }
     set_msg(examine_only ? "Examine the file. Wait." : "Load the file. Wait.");
     draw_top();
+    activity_track_nds = !examine_only && (ui_run || launch_from_file);
     bool ok = nds_boot(path, examine_only, &r);
+    if (activity_track_nds && !ok) activity_cancel();
+    activity_track_nds = false;
     if (examine_only && ok) {
         snprintf(message, sizeof(message),
                  "%.4s unit=%02x %s\nRead %lu KB in %lu ms.\nThe file is ready to start.",
@@ -1549,6 +1555,7 @@ int main(int argc, char **argv)
     if (!sd) setBrightness(3, 0);
     uint32_t fat_ms = tm_ms();
     tm_init(sd);
+    if (sd) activity_recover();
     volume_load();
     if (sd && !ui_dark_now()) setBrightness(3, 16);
     tm_defer(true);                 // boot lines: one SD write per log

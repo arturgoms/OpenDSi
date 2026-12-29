@@ -1,0 +1,308 @@
+diff --git a/arm7/source/main.c b/arm7/source/main.c
+index 3b0312f..fa1da8a 100644
+--- a/arm7/source/main.c
++++ b/arm7/source/main.c
+@@ -18,6 +18,7 @@
+ 
+ #include <nds.h>
+ #include <nds/arm7/input.h>
++#include <nds/arm7/sdmmc.h>
+ #include <nds/system.h>
+ 
+ #include "header_reader.h"
+@@ -89,6 +90,12 @@ void command_handler(uint32_t command) {
+ 			// Technically never executed...
+ 			fifoSendValue32(FIFO_USER_02, 3);
+ 			break;
++        case 4: {
++            SdmmcInfo si;
++            SDMMC_getDevInfo(SDMMC_DEV_CARD, &si);
++            fifoSendValue32(FIFO_USER_02, si.type >= 4 ? 2 : 1);
++            break;
++        }
+ 		default:
+ 			break;
+ 	}
+diff --git a/arm9/source/launch_engine.c b/arm9/source/launch_engine.c
+index 90c2ebb..9229d9e 100644
+--- a/arm9/source/launch_engine.c
++++ b/arm9/source/launch_engine.c
+@@ -18,6 +18,10 @@
+ 
+ #include <string.h>
+ #include <nds.h>
++#include <nds/disc_io.h>
++#include <sys/stat.h>
++#include <stdio.h>
++#include <unistd.h>
+ 
+ #include "load_bin.h"
+ #include "cardengine_arm7_bin.h"
+@@ -36,6 +40,45 @@ static void set_ram_mode(uint8_t mode) {
+ 	REG_SCFG_EXT = (REG_SCFG_EXT & ~(SCFG_EXT_RAM_DEBUG | SCFG_EXT_RAM_TWL)) | ((mode & 3) << 14);
+ }
+ 
++// Read the OpenDSi session and verify the physical sector before giving it to ARM7.
++static uint16_t rd16(const uint8_t *p) { return p[0] | (uint16_t)p[1] << 8; }
++static uint32_t rd32(const uint8_t *p) { return rd16(p) | (uint32_t)rd16(p + 2) << 16; }
++static bool valid_session(const activity_record_t *r)
++{
++    return r->magic == ACTIVITY_MAGIC && r->kind == ACT_SLOT && r->state == ACT_PENDING &&
++           r->seconds_check == ~r->seconds && !memcmp(r->path, "slot1", 6);
++}
++static void activity_prepare(struct cardengine_main_data_t *data)
++{
++    static uint8_t b[512] __attribute__((aligned(32)));
++    struct stat st;
++    FILE *f = fopen("sd:/OpenDSi/activity.pending", "rb");
++    if (!f) return;
++    bool ok = fstat(fileno(f), &st) == 0 && st.st_size == 512 && st.st_ino >= 2 &&
++              fread(&data->activity, 512, 1, f) == 1 && valid_session(&data->activity);
++    fclose(f);
++    if (!ok) return;
++    const DISC_INTERFACE *io = get_io_dsisd();
++    if (!io || !io->readSectors(0, 1, b) || rd16(b + 510) != 0xaa55) return;
++    uint32_t volume = 0;
++    if (!((b[0] == 0xeb || b[0] == 0xe9) && rd16(b + 11) == 512 && b[13])) {
++        volume = rd32(b + 0x1c6);
++        if (!volume || !io->readSectors(volume, 1, b) || rd16(b + 510) != 0xaa55 || rd16(b + 11) != 512 || !b[13]) return;
++    }
++    uint32_t fat_size = rd16(b + 22);
++    if (!fat_size) fat_size = rd32(b + 36);
++    if (!fat_size || !b[16]) return;
++    uint32_t sector = volume + rd16(b + 14) + b[16] * fat_size + (rd16(b + 17) * 32u + 511) / 512 + (st.st_ino - 2) * b[13];
++    if (!sector || !io->readSectors(sector, 1, b) || memcmp(b, &data->activity, 512)) return;
++    fifoSendValue32(FIFO_USER_02, 4);
++    for (unsigned i = 0; i < 60 && !fifoCheckValue32(FIFO_USER_02); i++) swiWaitForVBlank();
++    if (!fifoCheckValue32(FIFO_USER_02)) return;
++    uint32_t type = fifoGetValue32(FIFO_USER_02);
++    if (type != 1 && type != 2) return;
++    data->activity_sdhc = type == 2;
++    data->activity_sector = sector;
++}
++
+ __attribute__((noreturn)) void runLaunchEngine(struct launch_engine_data_t* launch_engine_data, uint32_t boot_type, char* boot_path, bool is_dsi_cart, bool is_3ds, bool is_on_debugger, bool has_debugger_host_support)
+ {
+ 	int dsi_mode_enabled = 0;
+@@ -60,6 +103,39 @@ __attribute__((noreturn)) void runLaunchEngine(struct launch_engine_data_t* laun
+ 	const struct cardengine_main_data_t base_empty_cardengine_data = {0};
+ 	struct cardengine_main_data_t cardengine_data = (chosen_cardengine == NULL) ? base_empty_cardengine_data : *((struct cardengine_main_data_t*)chosen_cardengine);
+ 	cardengine_data.boot_type = boot_type;
++    if (dsi_mode_enabled && !is_3ds) activity_prepare(&cardengine_data);
++    if (dsi_mode_enabled && !is_3ds) {
++        FILE *diag = fopen("sd:/OpenDSi/slot1-activity.log", "w");
++        if (diag) {
++            fprintf(diag, "activity_sector=%s\nsdhc=%lu\n", cardengine_data.activity_sector ? "verified" : "unavailable", (unsigned long)cardengine_data.activity_sdhc);
++            fflush(diag); fsync(fileno(diag)); fclose(diag);
++        }
++    }
++    if (cardengine_data.activity_sector) {
++        // The upstream engine has no safe memory location for enhanced DSi games
++        // running in TWL mode on a retail 16 MiB DSi. Only this experiment uses NTR.
++        launch_engine_data->twlmode = 0;
++        launch_engine_data->sdaccess = 1;
++        launch_engine_data->runCardEngine = 1;
++        launch_engine_data->redirectPowerButton = 1;
++        // The chosen image must be the NTR engine in WRAM-A.
++        chosen_cardengine = cardengine_arm7_bin;
++        chosen_cardengine_size = cardengine_arm7_bin_size;
++        struct cardengine_main_data_t base = *((const struct cardengine_main_data_t *)chosen_cardengine);
++        // Const header fields come from the correct linked engine. Preserve the session.
++        base.boot_type = boot_type;
++        base.activity_sector = cardengine_data.activity_sector;
++        base.activity_sdhc = cardengine_data.activity_sdhc;
++        base.activity = cardengine_data.activity;
++        memcpy(&cardengine_data, &base, sizeof(base));
++        static char return_path[256];
++        if (!memcmp(cardengine_data.activity.reserved, "sdmc:/", 6) &&
++            memchr(cardengine_data.activity.reserved, 0, sizeof(cardengine_data.activity.reserved))) {
++            memcpy(return_path, cardengine_data.activity.reserved, sizeof(cardengine_data.activity.reserved));
++            boot_path = return_path;
++            cardengine_data.boot_type = CARDENGINE_BOOT_TYPE_SD;
++        }
++    }
+ 
+ 	const uint8_t* chosen_bootloader = load_bin;
+ 	size_t chosen_bootloader_size = load_bin_size;
+diff --git a/cardengine_arm7/source/activity.c b/cardengine_arm7/source/activity.c
+new file mode 100644
+index 0000000..39ce94d
+--- /dev/null
++++ b/cardengine_arm7/source/activity.c
+@@ -0,0 +1,79 @@
++// OpenDSi Slot-1 experiment: one verified, preallocated SD sector.
++// Controller transfer follows OpenDSi's ARM7 card engine. No FAT writes.
++#include <nds.h>
++#include <string.h>
++#include "cardengine_defs.h"
++
++#ifdef DO_DSI
++extern struct cardengine_main_data_t *cardengine_main_data;
++#define SD 0x04004800u
++#define S16(o) (*(volatile uint16_t *)(SD + (o)))
++#define S32(o) (*(volatile uint32_t *)(SD + (o)))
++#define ERR (0x807F0000u)
++#define BUSY (1u << 30)
++#define READY (1u << 23)
++static uint32_t status(void) { return S16(0x1c) | (uint32_t)S16(0x1e) << 16; }
++static void clear_status(void) { S16(0x1c) = 0; S16(0x1e) = 0; }
++// Limit each transfer to about 2 display frames, including removed or bad SD.
++static bool wait_status(uint32_t mask, uint32_t wanted)
++{
++    unsigned wraps = 0, last = REG_VCOUNT;
++    for (unsigned i = 0; i < 400000; i++) {
++        uint32_t st = status();
++        if (st & ERR) return false;
++        if ((st & mask) == wanted) return true;
++        unsigned v = REG_VCOUNT;
++        if (v < last && ++wraps >= 2) return false;
++        last = v;
++    }
++    return false;
++}
++static bool sector_io(uint32_t sector, uint32_t *words, bool write)
++{
++    if (status() & BUSY) return false;
++    clear_status();
++    if (!wait_status(BUSY, 0) || !(status() & READY)) return false;
++    // SD port (not NAND), 512-byte sectors, one-block transfer.
++    S16(0x02) &= ~3u; S16(0x08) = 0x100; S16(0x0a) = 1; S16(0x26) = 512;
++    S16(0x108) = 1; S16(0x104) = 512; S16(0xd8) = 2; S16(0x100) = 0x402;
++    clear_status();
++    uint32_t arg = cardengine_main_data->activity_sdhc ? sector : sector * 512;
++    S16(0x04) = arg; S16(0x06) = arg >> 16;
++    S16(0x00) = write ? 0x2c19 : 0x3c12;
++    unsigned wraps = 0, last = REG_VCOUNT;
++    for (unsigned i = 0; i < 400000; i++) {
++        if (status() & ERR) goto fail;
++        uint16_t f = S16(0x100);
++        if (write ? !(f & 0x200) : (f & 0x100)) {
++            for (unsigned j = 0; j < 128; j++) { if (write) S32(0x10c) = words[j]; else words[j] = S32(0x10c); }
++            if (wait_status(5, 5) && wait_status(READY, READY)) return true;
++            goto fail;
++        }
++        unsigned v = REG_VCOUNT;
++        if (v < last && ++wraps >= 2) break;
++        last = v;
++    }
++fail:
++    S16(0x08) = 1; S16(0x100) |= 0x400;
++    return false;
++}
++static uint32_t frames, last_saved;
++static uint32_t scratch[128];
++void activity_tick(bool final)
++{
++    struct cardengine_main_data_t *d = cardengine_main_data;
++    if (!d->activity_sector) return;
++    if (!final && !((*(volatile uint16_t *)0x04000136u) & BIT(7))) frames++;
++    if (!final && ((last_saved && frames - last_saved < 3600) || (!last_saved && frames < 60))) return;
++    // Do not interfere with an SD transfer from the game.
++    if (!sector_io(d->activity_sector, scratch, false)) { last_saved = frames; return; }
++    activity_record_t *r = (activity_record_t *)scratch;
++    if (r->magic != ACTIVITY_MAGIC || r->id != d->activity.id || r->started != d->activity.started || r->kind != ACT_SLOT ||
++        r->seconds_check != ~r->seconds || memcmp(r->path, d->activity.path, sizeof(r->path))) { d->activity_sector = 0; return; }
++    r->seconds = frames / 60; r->seconds_check = ~r->seconds; r->state = final ? ACT_MEASURED : ACT_CHECKPOINT;
++    sector_io(d->activity_sector, scratch, true);
++    last_saved = frames;
++}
++#else
++void activity_tick(bool final) { (void)final; }
++#endif
+diff --git a/cardengine_arm7/source/cardEngine.c b/cardengine_arm7/source/cardEngine.c
+index 001f47f..07832d7 100644
+--- a/cardengine_arm7/source/cardEngine.c
++++ b/cardengine_arm7/source/cardEngine.c
+@@ -30,6 +30,7 @@
+ #include "i2c.h"
+ 
+ extern void cheat_engine_start(void);
++extern void activity_tick(bool final);
+ 
+ extern u32 copy_offset;
+ extern u8 reset_data;
+@@ -42,6 +43,7 @@ static int powerOffTimer = 0;
+ #endif
+ 
+ void myIrqHandlerVBlank(void) {
++	activity_tick(false);
+ 
+ 	if (cardengine_main_data->language >= 0 && cardengine_main_data->language <= 7) {
+ 		// Change language
+@@ -60,6 +62,7 @@ void myIrqHandlerVBlank(void) {
+ 		powerOffTimer = 0;
+ 
+ 	if(powerOffTimer >= 60) {
++		activity_tick(true);
+ 		systemShutDown();
+ 		// If here, the shutdown failed...
+ 		// Still, try resetting...
+@@ -68,6 +71,7 @@ void myIrqHandlerVBlank(void) {
+ 
+ 	wants_soft_reset = wants_soft_reset || released_power;
+ 	if(wants_soft_reset) {
++		activity_tick(true);
+ 		REG_MASTER_VOLUME = 0;
+ 		int oldIME = enterCriticalSection();
+ 		setRebootParams(cardengine_main_data, &boot_path, &reset_data);
+diff --git a/cardengine_arm7/source/card_engine_header.s b/cardengine_arm7/source/card_engine_header.s
+index 25e04db..6dc3ddd 100644
+--- a/cardengine_arm7/source/card_engine_header.s
++++ b/cardengine_arm7/source/card_engine_header.s
+@@ -50,6 +50,12 @@ boot_path_offset:
+ 	.word	boot_path - copy_offset
+ boot_path_max_len:
+ 	.word	boot_path_end - boot_path
++activity_sector:
++	.word 0
++activity_sdhc:
++	.word 0
++activity_record:
++	.space 512
+ reset_data:
+ 	.space 32
+ reset_data_end:
+diff --git a/common/include/activity_record.h b/common/include/activity_record.h
+new file mode 100644
+index 0000000..0056aee
+--- /dev/null
++++ b/common/include/activity_record.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <stdint.h>
++#define ACTIVITY_MAGIC 0x31544341u /* ACT1 */
++enum { ACT_GBA = 1, ACT_NDS = 2, ACT_SLOT = 3, ACT_EXTERNAL = 4 };
++enum { ACT_PENDING = 0, ACT_MEASURED = 1, ACT_CHECKPOINT = 2, ACT_CONFIRMED = 3 };
++typedef struct {
++    uint32_t magic, id, started, seconds, kind, state, seconds_check;
++    char path[256], title[128];
++    uint8_t reserved[100];
++} activity_record_t;
++#ifdef __cplusplus
++static_assert(sizeof(activity_record_t) == 512, "Activity record size");
++#else
++_Static_assert(sizeof(activity_record_t) == 512, "Activity record size");
++#endif
+diff --git a/common/include/cardengine_defs.h b/common/include/cardengine_defs.h
+index a996a8c..58ececf 100644
+--- a/common/include/cardengine_defs.h
++++ b/common/include/cardengine_defs.h
+@@ -1,6 +1,8 @@
+ #ifndef __CARDENGINE_SHARED_DEFS
+ #define __CARDENGINE_SHARED_DEFS
+ 
++#include "activity_record.h"
++
+ #define CARDENGINE_BOOT_TYPE_NOT_SUPPORTED 0
+ #define CARDENGINE_BOOT_TYPE_DSIWARE 1
+ #define CARDENGINE_BOOT_TYPE_SD 2
+@@ -26,6 +28,9 @@ struct cardengine_main_data_t {
+ 	const uint32_t reset_data_len;
+ 	const uint32_t boot_path_offset;
+ 	const uint32_t boot_path_max_len;
++	uint32_t activity_sector;
++	uint32_t activity_sdhc;
++	activity_record_t activity;
+ } PACKED ALIGNED(4);
+ 
+ #endif

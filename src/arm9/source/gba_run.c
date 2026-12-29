@@ -19,6 +19,7 @@
 static void run_long_beat(void) { crash_main_beat++; }
 #include "gba_run.h"
 #include "gba_video.h"
+#include "activity.h"
 #include "gba_audio.h"
 #include "net.h"
 #include "telemetry.h"
@@ -1112,6 +1113,7 @@ static void on_frame_body(void *ctx, u32 frame)
     }
 #endif
     if (frame % 60 == 0) {
+        if (r->play) activity_checkpoint((tm_ms() - r->play_t0) / 1000);
         if (__builtin_expect(frame == gba_measure_from, 0)) measure_restart(r);   // after the warm-up: time from here
         u32 ms = frame60(r, frame);                      // T353
         if (__builtin_expect(ms == 0xFFFFFFFFu, 0)) __asm__ volatile(".space 36");   // (keeps the size; zeros do nothing)

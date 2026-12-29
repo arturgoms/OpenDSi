@@ -21,6 +21,7 @@
 #include "ui_gfx.h"
 #include "rom_icon.h"
 #include "slot1.h"
+#include "activity.h"
 #include "net.h"
 #include "crash.h"
 #include "telemetry.h"
