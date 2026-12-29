@@ -12,9 +12,9 @@ static void upd_page(const char *l)
 }
 static int ui_update(bool test)                                          // -2: work for the caller, else 0
 {
-    static const char *const why[] = { "", "No connection. Try again later.", "No connection. Try again later.", "The file is not there. Try again later.", "The SD card did not take the file.", "The file is damaged. Try again.", "The file is not from OpenDSi.", "You stopped it." };
+    static const char *const why[] = { "", "No connection. Try again later.", "No connection. Try again later.", "The file is not there. Try again later.", "The SD card did not take the file.", "The file is damaged. Try again.", "The update signature is invalid.", "You stopped it." };
     char a[48], b[48]; const char *l[] = { a, b, "Your games and saves stay." };
-    snprintf(a, sizeof(a), "Version %s is available.", upd_ver); snprintf(b, sizeof(b), "You have version %s.", ODSI_VERSION);
+    snprintf(a, sizeof(a), "Version %s is available.", upd_ver); snprintf(b, sizeof(b), "You have version %s.", OPENUI_VERSION);
     if (!test) { int r = ask("Update", l, 3, "Update now", "Later"); if (r) return r == -2 ? -2 : 0; }
     snprintf(a, sizeof(a), "Loading version %s...", upd_ver);
     upd_page(a); u_button("Cancel"); upd_install();

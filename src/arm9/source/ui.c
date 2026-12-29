@@ -24,7 +24,7 @@
 #include "crash.h"
 #include "telemetry.h"
 #include "clock.h"
-#include "../../common/odsi_shared.h"
+#include "../../common/openui_version.h"
 
 #define RGB(r, g, b) ((u16)((r) | ((g) << 5) | ((b) << 10) | 0x8000))
 // The colors: light and dark (Settings, Dark mode). C_WHITE: text and icons on cyan. C_CARD: the area of a card, a list or a panel.
@@ -967,7 +967,7 @@ static void home_bot(int sel)
     for (int i = 0; i < HN; i++) home_item(bot_buf, i, false);
     home_rdy = 0; home_sel(sel);
     char v[56];
-    snprintf(v, sizeof(v), home_new ? "OpenDSi %s / Update %s" : "OpenDSi %s", ODSI_VERSION, upd_ver);     // quiet, light gray
+    snprintf(v, sizeof(v), home_new ? "OpenDSi %s / Update %s" : "OpenDSi %s", OPENUI_VERSION, upd_ver);     // quiet, light gray
     pixel_rect(bot_buf, 8, 177, 240, 1, pixel_line());
     pixel_center(bot_buf, 128, 182, v, 1, home_new ? pixel_accent() : C_SOFT);
     sel_box = home_box(sel); bot_rows(0, 192);                                       // on the screen in the next VBlank

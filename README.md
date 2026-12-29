@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/HorrorPills/OpenDSi/releases/latest/download/OpenDSi.zip">Download</a></b> ·
+  <b><a href="https://github.com/arturgoms/OpenDSi/releases/latest/download/OpenDSi.zip">Download</a></b> ·
   <a href="https://horrorpills.github.io/OpenDSi/">Website</a> ·
   <a href="https://horrorpills.github.io/OpenDSi/install.html">Installation</a> ·
   <a href="https://horrorpills.github.io/OpenDSi/manual.html">Manual</a> ·
@@ -21,7 +21,7 @@ GBA and DS games from your SD card, in one program with its own GBA engine, DS l
 You need a Nintendo DSi with [Unlaunch](https://dsi.cfw.guide/) and an SD card. The DSi XL and the 3DS are not tested.
 This is a beta: back up your saves.
 
-1. Unpack [OpenDSi.zip](https://github.com/HorrorPills/OpenDSi/releases/latest/download/OpenDSi.zip) to the top folder of the SD card.
+1. Unpack [OpenDSi.zip](https://github.com/arturgoms/OpenDSi/releases/latest/download/OpenDSi.zip) to the top folder of the SD card.
 2. Copy games to `/roms/gba` and `/roms/nds`, or add them later by Wi-Fi.
 3. Hold **A + B** while you turn on the DSi, and select **OpenDSi**.
 
@@ -41,6 +41,24 @@ Written from public hardware documents, without code from other loaders or emula
 More: [architecture](docs/dev/ARCHITECTURE.md) · [hardware facts](docs/dev/HARDWARE.md) · [user interface](docs/dev/UI.md) · [changes](CHANGELOG.md)
 
 Found a problem? [Open an issue](https://github.com/HorrorPills/OpenDSi/issues/new/choose). Do not add game files.
+
+## OpenUI fork updates
+
+This fork checks GitHub releases in [arturgoms/OpenDSi](https://github.com/arturgoms/OpenDSi/releases) using its own RSA signing key.
+Install the fork's current `OpenDSi.nds` once on the SD card, connect the DSi to Wi-Fi, and enable **Look for updates** in Settings.
+A newer signed release appears as a download icon on the home screen.
+
+Fork releases use the upstream version followed by the revision in `src/common/openui_version.h` (for example, `0.5.8.1`).
+For a new release, increment the revision and build the ROM. Package it using the matching full version, with the private key kept locally and ignored by Git:
+
+```sh
+KEY=secrets/openui-update.pem bash src/tools/package.sh 0.5.8.1
+```
+
+Publish `src/OpenDSi.nds`, `dist/OpenDSi.zip`, and the signed `dist/OpenDSi.upd` under a GitHub release tag matching the full version. Archive the two generated package files before packaging the next release.
+Keep a private backup of the signing key so future releases can be verified by consoles already running the fork.
+
+**Upstream PRs:** exclude the fork update-channel changes, including its public key, repository URL and version numbering, from pull requests to HorrorPills/OpenDSi.
 
 ## Build it yourself
 

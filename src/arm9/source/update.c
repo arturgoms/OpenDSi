@@ -25,7 +25,7 @@
 #include "report.h"
 #include "telemetry.h"
 #include "../../updater/upd.h"
-#include "../../common/odsi_shared.h"
+#include "../../common/openui_version.h"
 #define PART ODSI_DIR "/update.part"
 #define OLD  ODSI_DIR "/old.nds"
 #define WB   32768u
@@ -137,14 +137,25 @@ static upd_fn_t module(void **mem)
     *mem = b;
     return fn;
 }
-static bool newer(const char *a, const char *b)           // 0.5.10 is newer than 0.5.9
+// FORK ONLY: the fourth number orders OpenUI revisions of the same upstream release.
+static bool release_version(const char *s, unsigned long parts[4])
 {
-    for (int i = 0; i < 3; i++) {
-        unsigned long x = strtoul(a, (char **)&a, 10), y = strtoul(b, (char **)&b, 10);
-        if (x != y) return x > y;
-        if (*a == '.') a++;
-        if (*b == '.') b++;
+    for (int i = 0; i < 4; i++) {
+        if (*s < '0' || *s > '9') return false;
+        char *end;
+        parts[i] = strtoul(s, &end, 10);
+        if (i == 3) return *end == 0;
+        if (*end != '.') return false;
+        s = end + 1;
     }
+    return false;
+}
+static bool newer(const char *a, const char *b)
+{
+    unsigned long x[4], y[4];
+    if (!release_version(a, x) || !release_version(b, y)) return false;
+    for (int i = 0; i < 4; i++)
+        if (x[i] != y[i]) return x[i] > y[i];
     return false;
 }
 static int install(upd_fn_t fn, upd_api_t *a)
@@ -164,7 +175,7 @@ static int install(upd_fn_t fn, upd_api_t *a)
     if (fd < 0) return UE_CARD;
     r = fn(a, UPD_VERIFY); close(fd);
     if (r) return r;
-    if (strcmp(a->ver, upd_ver) || !newer(a->ver, ODSI_VERSION)) return UE_FILE;
+    if (strcmp(a->ver, upd_ver) || !newer(a->ver, OPENUI_VERSION)) return UE_FILE;
     if (stop) return UE_STOP;
     remove(OLD);
     if (rename(self, OLD)) return UE_CARD;
@@ -200,12 +211,12 @@ static int thread(void *arg)
     }
     r = UE_CARD; fn = module(&mod); rest(); a = calloc(1, sizeof(*a) + UPD_MEM); rest();
     if (fn && a) {
-        *a = (upd_api_t){ .dial = u_dial, .send = u_send, .recv = u_recv, .hang = u_hang, .sink = u_sink, .back = u_back, .mem = a + 1, .repo = "/HorrorPills/OpenDSi" };
+        *a = (upd_api_t){ .dial = u_dial, .send = u_send, .recv = u_recv, .hang = u_hang, .sink = u_sink, .back = u_back, .mem = a + 1, .repo = OPENUI_UPDATE_REPO };
         for (int i = 0; i < 8; i++) { a->seed[i] = tm_us() * 2654435761u ^ (u32)time(NULL) ^ (u32)REG_VCOUNT << 20 ^ crash_main_beat << i; rest(); }
         t0 = tm_ms(); api_size = &a->size;
         r = inst ? install(fn, a) : upd_off ? UE_OK : fn(a, UPD_LATEST);
         upd_size = a->size;
-        if (!inst && !r && newer(a->ver, ODSI_VERSION)) { strcpy(upd_ver, a->ver); upd_state = UPS_NEW; }
+        if (!inst && !r && newer(a->ver, OPENUI_VERSION)) { strcpy(upd_ver, a->ver); upd_state = UPS_NEW; }
         BOOTLOG("UPDATE", "%s result=%d http=%d tls=%d version=%.15s bytes=%lu ms=%lu", inst ? "install" : "check", r, a->status, a->tls, a->ver, (unsigned long)upd_got, (unsigned long)(tm_ms() - t0));
         if (!inst && rep_on == 1) reports(fn, a);
     } else BOOTLOG("UPDATE", "module=%d memory=%d self=%s", fn != NULL, a != NULL, self);

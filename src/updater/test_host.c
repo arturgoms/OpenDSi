@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include "upd.h"
+#include "../common/openui_version.h"
 int upd_main(upd_api_t *a, int op); void (*const volatile rest_fn)(void) = 0;
 static FILE *f; static size_t tot;
 static int dial(const char *h) { struct addrinfo *r, q = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }; if (getaddrinfo(h, "443", &q, &r)) return -1; int s = socket(AF_INET, SOCK_STREAM, 0); printf("dial %s\n", h); return connect(s, r->ai_addr, r->ai_addrlen) ? -1 : s; }
@@ -17,7 +18,7 @@ static int sink(const void *p, uint32_t n) { tot += n; return fwrite(p, 1, n, f)
 static int back(void *p, uint32_t n) { return (int)fread(p, 1, n, f); }
 int main(int c, char **v)
 {
-    static upd_api_t a; a = (upd_api_t){ .dial = dial, .send = snd, .recv = rcv, .hang = hang, .sink = sink, .back = back, .mem = malloc(UPD_MEM), .repo = "/HorrorPills/OpenDSi" }; a.seed[0] = (uint32_t)time(NULL); a.seed[1] = (uint32_t)getpid();
+    static upd_api_t a; a = (upd_api_t){ .dial = dial, .send = snd, .recv = rcv, .hang = hang, .sink = sink, .back = back, .mem = malloc(UPD_MEM), .repo = OPENUI_UPDATE_REPO }; a.seed[0] = (uint32_t)time(NULL); a.seed[1] = (uint32_t)getpid();
     int r = -1; (void)c; clock_t t = clock();
     if (!strcmp(v[1], "latest")) r = upd_main(&a, UPD_LATEST);
     if (!strcmp(v[1], "get")) { f = fopen(v[3], "wb"); strcpy(a.ver, v[2]); r = upd_main(&a, UPD_LOAD); fclose(f); }
