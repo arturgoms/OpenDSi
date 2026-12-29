@@ -238,7 +238,7 @@ static row_t *w_rows; static int w_n, w_fix; static u32 w_t0;          // w_fix:
 static bool wifi_tick(void)                                              // new networks appear in the list while it is open
 {
     int n = net_scan_n();
-    if (n + w_fix == w_n || tm_ms() - w_t0 > 15000) return false;
+    if (n + w_fix == w_n) return false;
     for (int i = w_n - w_fix; i < n; i++) { row_t *r = w_rows + w_fix + i; memset(r, 0, sizeof(*r)); char s[33]; net_scan_get(i, s, &r->lock); snprintf(r->label, sizeof(r->label), "%s", s); fit(&ui_font_s, r->label, 190); }
     w_n = n + w_fix;
     return true;
@@ -249,7 +249,7 @@ static int wifi_run(void)                                                // -2: 
     msg_page("Wi-Fi", wait_l, 1); vb_wait(); vb_wait();
     if (!net_scan_open()) { static const char *const e[] = { "Wi-Fi does not start on this console." }; net_scan_close(false, false); return ask("Wi-Fi", e, 1, "OK", NULL) == -2 ? -2 : 0; }
     w_rows = calloc(18, sizeof(row_t));
-    if (!w_rows) return 0;
+    if (!w_rows) { net_scan_close(false, false); return 0; }
     snprintf(w_rows[0].label, 34, "Use the DSi's own settings"); snprintf(w_rows[1].label, 34, "Turn Wi-Fi off");
     w_fix = strcmp(net_ui_ssid(), "Off") ? 2 : 1;
     int res = 0, sel = 0;
@@ -280,6 +280,8 @@ static int wifi_run(void)                                                // -2: 
         static const char *const bad[] = { "OpenDSi could not connect.", "Check the password and the", "distance to the router." };
         int a = ask("Wi-Fi", bad, 3, "Try again", "Cancel");
         if (a) { net_scan_close(false, false); res = a == -2 ? -2 : 0; break; }
+        if (!net_scan_open()) { net_scan_close(false, false); break; }
+        sel = 0;
     }
     free(w_rows); w_rows = NULL;
     return res;
@@ -532,6 +534,8 @@ static void test_wifi(void)                                              // UITE
     u32 rd, wr, ac; ok = sd_test(&rd, &wr, &ac); BOOTLOG("UITEST", "sd ok=%d", ok);
     ok = net_scan_open(); wait_ms(4000);                                 // the Wi-Fi screen once more: the radio goes off and on, a new scan, a join
     BOOTLOG("UITEST", "again open=%d new=%d", ok, net_scan_new());
+    k = -1;
+    for (int i = 0; i < net_scan_n(); i++) { net_scan_get(i, s, &lk); if (!strcmp(s, ss)) k = i; }
     t = tm_ms(); if (k >= 0) net_join(k, pw);
     while (k >= 0 && !net_online() && !net_join_failed() && tm_ms() - t < 25000) test_idle();
     BOOTLOG("UITEST", "join again online=%d ms=%lu", net_online(), (unsigned long)(tm_ms() - t));

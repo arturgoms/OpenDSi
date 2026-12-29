@@ -465,15 +465,53 @@ static void net_reinit(void);
 //   join a scan finds nothing (the radio still waits for the end of the old scan): "Searching" until a reboot.
 // So: ask for the stop, wait until the ARM7 is idle, then start the join and take the access point outside VBlank.
 extern volatile u8 *WifiData;
+#define WIFI_DISABLED 0                  // WIFIMODE_DISABLED
 #define WIFI_IDLE 2                      // WIFIMODE_NORMAL
+#define WIFI_SCANNING 3                  // WIFIMODE_SCAN
 #define WIFI_LOST 7                      // WIFIMODE_CANNOTCONNECT
 static bool join_wait, join_saved, radio_used;
-static int radio_rst;                    // frames until the radio goes on again (counted from the moment the ARM7 has it off)
+static enum { RADIO_READY, RADIO_STOPPING, RADIO_SETTLING, RADIO_STARTING } radio_rst;
 static uint32_t radio_t0;
 static void scan_now(void)               // a scan that finds networks also after a join: the radio is switched off and on first
 {
-    if (radio_used) { Wifi_DisableWifi(); radio_rst = 15; radio_t0 = tm_ms(); radio_used = false; }
-    else if (!radio_rst) Wifi_ScanMode();
+    if (radio_rst) return;
+    radio_t0 = scan_start_ms = tm_ms();
+    if (radio_used || *WifiData == WIFI_SCANNING) {
+        Wifi_DisableWifi();
+        radio_rst = RADIO_STOPPING;
+        radio_used = false;
+        BOOTLOG("NET", "state=scan_reset mode=%u", *WifiData);
+    } else {
+        Wifi_ScanMode();
+        radio_rst = RADIO_STARTING;
+    }
+}
+// DSWiFi requests are asynchronous. Allow real time for the radio to stop,
+// then wait for the ARM7 to acknowledge a new scan before reading its AP list.
+static bool scan_pending(void)
+{
+    if (!radio_rst) return false;
+    uint32_t now = tm_ms();
+    if (radio_rst == RADIO_STOPPING && *WifiData == WIFI_DISABLED) {
+        radio_rst = RADIO_SETTLING;
+        radio_t0 = now;
+    } else if (radio_rst == RADIO_SETTLING && now - radio_t0 >= 250) {
+        Wifi_ScanMode();
+        radio_rst = RADIO_STARTING;
+        radio_t0 = now;
+    } else if (radio_rst == RADIO_STARTING && *WifiData == WIFI_SCANNING) {
+        radio_rst = RADIO_READY;
+        scan_start_ms = now;
+        BOOTLOG("NET", "state=scan_ready ms=%lu", (unsigned long)(now - radio_t0));
+    } else if (now - radio_t0 >= 12000) {
+        BOOTLOG("NET", "state=scan_restart_timeout phase=%d mode=%u", radio_rst, *WifiData);
+        radio_rst = RADIO_READY;
+        radio_used = true;
+        join_wait = have_ap = false;
+        if (st == NS_SCAN || st == NS_ASSOC) net_retry("scan_restart_timeout");
+        return true;
+    }
+    return radio_rst != RADIO_READY;
 }
 static void join_start(bool saved) { join_saved = saved; join_wait = true; scan_start_ms = tm_ms(); }
 static void join_now(void)
@@ -696,7 +734,7 @@ void net_set_quiet(bool on)
 void net_poll(void)
 {
     if (paused) return;
-    if (radio_rst && (!*WifiData || tm_ms() - radio_t0 > 9000) && !--radio_rst) { Wifi_EnableWifi(); Wifi_ScanMode(); }
+    if (scan_pending()) return;
     if (st == NS_LINKED || serving) net_alive();
     if (net_wd_ms && cfg_host[0] && st != NS_OFF && (st != NS_FAILED || init_failed) && !quiet && tm_ms() - alive_ms > net_wd_ms) {
         BOOTLOG("NET", "state=net_watchdog action=reboot dead_ms=%lu last_state=%d", (unsigned long)(tm_ms() - alive_ms), (int)st);
@@ -890,21 +928,33 @@ void net_user_idle(void)
     st = NS_OFF;
 }
 
-static Wifi_AccessPoint *ui_ap;         // the networks of the last scan (kept: after a failed join a new scan finds none)
-static int ui_nap;
+static Wifi_AccessPoint *ui_ap;         // networks collected during the current visit to the Wi-Fi screen
+static int ui_nap, ui_scan_retries;
 bool net_scan_open(void)                // false: the radio did not start
 {
     ui_busy = true;
     if (!radio_init()) return false;
-    if (paused) { Wifi_EnableWifi(); paused = false; }
     if (!ui_ap) ui_ap = calloc(16, sizeof(*ui_ap));
+    if (!ui_ap) return false;
+    paused = false;
     net_close();
     st = NS_OFF;
+    ui_nap = ui_scan_retries = 0;
+    join_wait = false;
     scan_now();
-    return ui_ap != NULL;
+    return true;
 }
 int net_scan_n(void)                    // networks found up to now, the strongest first
 {
+    if (radio_rst) return ui_nap;
+    if (!ui_nap && ui_scan_retries < 2 && tm_ms() - scan_start_ms >= 12000) {
+        ui_scan_retries++;
+        radio_used = true;
+        BOOTLOG("NET", "state=ui_scan_retry try=%d mode=%u", ui_scan_retries, *WifiData);
+        scan_now();
+        return 0;
+    }
+    if (radio_used || *WifiData != WIFI_SCANNING) return ui_nap;
     for (int i = 0, n = Wifi_GetNumAP(); i < n && ui_ap; i++) {
         Wifi_AccessPoint ap;
         if (Wifi_GetAPData(i, &ap) != WIFI_RETURN_OK || !ap.ssid_len || ap.ssid_len > 32) continue;
@@ -976,7 +1026,7 @@ void net_pause(void)
     if (paused || !Wifi_CheckInit()) return;
     net_close();
     Wifi_DisableWifi();
-    paused = true; radio_used = join_wait = false; radio_rst = 0;
+    paused = true; radio_used = true; join_wait = false; radio_rst = RADIO_READY;
     // The ARM7 needs a few frames to stop the radio (dswifi9.h: "a frame or
     // two"). SD access before that is the ARM7 freeze class (TEST_LOG 1k).
     for (int i = 0; i < 15; i++) { crash_main_beat++; swiWaitForVBlank(); }
@@ -1020,7 +1070,6 @@ __attribute__((noinline, section(".latez"))) bool net_update_wake(void)
     if (net_online()) return true;
     if (!radio_init()) return false;
     if (paused) {
-        Wifi_EnableWifi();
         paused = false;
         st = NS_OFF;
         BOOTLOG("NET", "state=resumed_for_update");
@@ -1039,7 +1088,7 @@ bool net_serve(bool on)                 // false: the radio did not start
     if (!on) { next_try_ms = 0; return true; }
     if (!radio_init()) return false;
     net_close();
-    if (paused) { Wifi_EnableWifi(); paused = false; st = NS_OFF; }
+    if (paused) { paused = false; st = NS_OFF; }
     if (net_off_or_failed()) { assoc_fails = scan_fails = 0; net_begin_scan(); }
     return true;
 }
