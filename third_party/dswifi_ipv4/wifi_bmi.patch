@@ -1,0 +1,214 @@
+diff --git a/source/arm7/twl/card.twl.c b/source/arm7/twl/card.twl.c
+index e625a5c..6edf7c7 100644
+--- a/source/arm7/twl/card.twl.c
++++ b/source/arm7/twl/card.twl.c
+@@ -434,10 +434,24 @@ void wifi_card_mbox_clear(void)
+ // block transfers
+ static void wifi_card_bmi_wait_count4(void)
+ {
+-    while (wifi_card_read_func1_u8(F1_COUNT4) == 0 && !wifi_sdio_dead)
++    // Counter 4 is a command credit. Reading it consumes a credit; the
++    // bootloader restores it only after completing the preceding request.
++    for (unsigned n = 0; n < 2000 && !wifi_sdio_dead; n++)
+     {
++        u8 credit = wifi_card_read_func1_u8(F1_COUNT4);
++        if (!(wlan_ctx.tmio.status & 4) && credit)
++            return;
+         ioDelay(0x100);
+     }
++    wifi_sdio_die(8);
++}
++
++static bool wifi_card_bmi_ready(void)
++{
++    // Preserve the established startup path of the other Wi-Fi chipsets.
++    if (device_chip_id == CHIP_ID_AR6013)
++        wifi_card_bmi_wait_count4();
++    return !wifi_sdio_dead;
+ }
+ 
+ static void wifi_card_write_mbox0_u32(u32 val, bool send_irq)
+@@ -465,7 +479,14 @@ static void wifi_card_write_mbox0_u32(u32 val, bool send_irq)
+ 
+ static u32 wifi_card_read_mbox0_u32(void)
+ {
+-    while (!(wifi_card_read_func1_u8(F1_RX_LOOKAHEAD_VALID) & 1) && !wifi_sdio_dead);
++    unsigned left = 8000;
++    while (!wifi_sdio_dead && left && !(wifi_card_read_func1_u8(F1_RX_LOOKAHEAD_VALID) & 1))
++        left--;
++    if (wifi_sdio_dead || !left)
++    {
++        wifi_sdio_die(9);
++        return UINT32_MAX;
++    }
+ 
+     u32 val = 0;
+     for (int i = 0; i < 4; i++)
+@@ -947,12 +968,18 @@ u16 wifi_card_mbox0_readpkt(void)
+ 
+ static void wifi_card_bmi_start_firmware(void)
+ {
++    if (!wifi_card_bmi_ready())
++        return;
++
+     //wifi_card_bmi_wait_count4();
+     wifi_card_write_mbox0_u32(BMI_DONE, true);
+ }
+ 
+ static void wifi_card_bmi_set_entrypoint(u32 addr)
+ {
++    if (!wifi_card_bmi_ready())
++        return;
++
+     //wifi_card_bmi_wait_count4();
+     wifi_card_write_mbox0_u32(BMI_SET_APP_START, false);
+     wifi_card_write_mbox0_u32(addr, true);
+@@ -969,6 +996,8 @@ static void wifi_card_bmi_cmd_read_memory(u32 addr, u32 len, u8* out)
+ 
+     u32 len_aligned = len + ((len & 3) ? (4 - (len & 3)) : 0);
+ 
++    if (!wifi_card_bmi_ready())
++        return;
+     wifi_card_write_mbox0_u32(BMI_READ_MEMORY, false);
+     wifi_card_write_mbox0_u32(addr, false);
+     wifi_card_write_mbox0_u32(len_aligned, true);
+@@ -985,7 +1014,7 @@ static void wifi_card_bmi_cmd_read_memory(u32 addr, u32 len, u8* out)
+ static void wifi_card_bmi_cmd_write_memory(u32 addr, const u8* data, u32 len)
+ {
+     // Possibly faster, does the same thing.
+-    if (len == 4 && ((uintptr_t)data & 3) == 0)
++    if (device_chip_id != CHIP_ID_AR6013 && len == 4 && ((uintptr_t)data & 3) == 0)
+     {
+         wifi_card_write_intern_word(addr, *(const u32*)&data[0]);
+         return;
+@@ -993,6 +1022,8 @@ static void wifi_card_bmi_cmd_write_memory(u32 addr, const u8* data, u32 len)
+ 
+     u32 len_aligned = len + ((len & 3) ? (4 - (len & 3)) : 0);
+ 
++    if (!wifi_card_bmi_ready())
++        return;
+     wifi_card_write_mbox0_u32(BMI_WRITE_MEMORY, false);
+     wifi_card_write_mbox0_u32(addr, false);
+     wifi_card_write_mbox0_u32(len_aligned, false);
+@@ -1009,6 +1040,9 @@ static void wifi_card_bmi_cmd_write_memory(u32 addr, const u8* data, u32 len)
+ 
+ static u32 wifi_card_bmi_execute(u32 addr, u32 arg)
+ {
++    if (!wifi_card_bmi_ready())
++        return UINT32_MAX;
++
+     wifi_card_write_mbox0_u32(BMI_EXECUTE, false);
+     wifi_card_write_mbox0_u32(addr, false);
+     wifi_card_write_mbox0_u32(arg, true);
+@@ -1020,6 +1054,9 @@ static u32 wifi_card_bmi_execute(u32 addr, u32 arg)
+ 
+ static u32 wifi_card_bmi_read_register(u32 addr)
+ {
++    if (!wifi_card_bmi_ready())
++        return UINT32_MAX;
++
+     wifi_card_write_mbox0_u32(BMI_READ_SOC_REGISTER, false);
+     wifi_card_write_mbox0_u32(addr, true);
+ 
+@@ -1028,6 +1065,9 @@ static u32 wifi_card_bmi_read_register(u32 addr)
+ 
+ static void wifi_card_bmi_write_register(u32 addr, u32 val)
+ {
++    if (!wifi_card_bmi_ready())
++        return;
++
+     wifi_card_write_mbox0_u32(BMI_WRITE_SOC_REGISTER, false);
+     wifi_card_write_mbox0_u32(addr, false);
+     wifi_card_write_mbox0_u32(val, true);
+@@ -1035,17 +1075,20 @@ static void wifi_card_bmi_write_register(u32 addr, u32 val)
+ 
+ static u32 wifi_card_bmi_get_version(void)
+ {
++    if (!wifi_card_bmi_ready())
++        return UINT32_MAX;
++
+     wifi_card_write_mbox0_u32(BMI_GET_TARGET_ID, true);
+ 
+     u32 ret = 0;
+-    if (!wifi_card_read_mbox0_u32_timeout(&ret, 10))
++    if (!wifi_card_read_mbox0_u32_timeout(&ret, device_chip_id == CHIP_ID_AR6013 ? 1000 : 10))
+     {
+         return 0xffffffff; // timeout
+     }
+     else if (ret == 0xFFFFFFFF) // Extended
+     {
+         u32 len = wifi_card_read_mbox0_u32(); // len
+-        if (len != 0xFFFFFFFF)
++        if (len >= 8 && len <= 64 && !(len & 3))
+         {
+             ret = wifi_card_read_mbox0_u32(); // version
+             for (size_t i = 0; i < (len / 4) - 2; i++)
+@@ -1060,12 +1103,18 @@ static u32 wifi_card_bmi_get_version(void)
+ 
+ static void wifi_card_bmi_lz_start(u32 addr)
+ {
++    if (!wifi_card_bmi_ready())
++        return;
++
+     wifi_card_write_mbox0_u32(BMI_LZ_STREAM_START, false);
+     wifi_card_write_mbox0_u32(addr, true);
+ }
+ 
+ static void wifi_card_bmi_lz_data(const u8* data, u32 len)
+ {
++    if (!wifi_card_bmi_ready())
++        return;
++
+     wifi_card_write_mbox0_u32(BMI_LZ_DATA, false);
+     wifi_card_write_mbox0_u32(len + len % 4, false);
+ 
+@@ -1455,8 +1504,16 @@ skip_opcond:
+     }
+ 
+     // Reset into bootloader
++    if (device_chip_id == CHIP_ID_AR6013)
++    {
++        wifi_card_write_func1_u32(F1_INT_STATUS_ENABLE, 0);
++        wifi_card_write_func0_u8(0x4, 0);
++    }
+     wifi_card_write_intern_word(0x4000, 0x00000100);
+-    ioDelay(0x10000);
++    if (device_chip_id == CHIP_ID_AR6013)
++        swiDelay(50 * 8389); // allow approximately 50 ms for the soft reset
++    else
++        ioDelay(0x10000);
+ 
+     // RESET_CAUSE, expecting 0x02
+     unsigned int reset_cause = wifi_card_read_intern_word(0x40C0);
+@@ -1484,13 +1541,16 @@ skip_opcond:
+     u32 mem_write32 = 0x2;
+     wifi_card_bmi_cmd_write_memory(device_host_interest_addr, (u8*)&mem_write32, sizeof(u32));
+ 
+-    // TODO is this needed?
+-    u32 scratch0 = wifi_card_bmi_read_register(0x0180C0);
+-    wifi_card_bmi_write_register(0x0180C0, scratch0 | 0x8);
++    // The AR6013 bootloader can configure and start its own firmware after
++    // the host interest and clock settings. Retain the legacy chip setup.
++    if (device_chip_id != CHIP_ID_AR6013)
++    {
++        u32 scratch0 = wifi_card_bmi_read_register(0x0180C0);
++        wifi_card_bmi_write_register(0x0180C0, scratch0 | 0x8);
+ 
+-    // TODO is this needed?
+-    u32 wlan_system_sleep = wifi_card_bmi_read_register(0x0040C4); // WLAN_SYSTEM_SLEEP
+-    wifi_card_bmi_write_register(0x0040C4, wlan_system_sleep | 1);
++        u32 wlan_system_sleep = wifi_card_bmi_read_register(0x0040C4);
++        wifi_card_bmi_write_register(0x0040C4, wlan_system_sleep | 1);
++    }
+ 
+     wifi_card_bmi_write_register(0x004028, 0x5); // WLAN_CLOCK_CONTROL
+     wifi_card_bmi_write_register(0x004020, 0x0);
+@@ -1575,6 +1635,8 @@ static int wifi_card_wlan_init_bmifinish(void)
+     WLOG_PUTS("T: Launching FW\n");
+     WLOG_FLUSH();
+     wifi_card_bmi_start_firmware();
++    if (wifi_sdio_dead)
++        return -1;
+     WIFI_MARK(8, 5);
+ 
+     for (int n = 0; ; n++)

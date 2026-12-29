@@ -6,6 +6,7 @@
 # - lock_race.patch: a lock of the two processors could stay locked for ever.
 # - wifi_restart.patch: initialize the WMI state before starting the radio, and allow cancelled initialization to recover.
 # - wifi_mailbox.patch: use the mailbox's valid-header flag, verify the RTC clock setup, and record radio startup stages.
+# - wifi_bmi.patch: respect bootloader command credits and reset timing on AR6013 radios.
 # Output: third_party/dswifi_ipv4/lib/libdswifi9.a and libdswifi7.a (used by src/Makefile.arm9 and src/Makefile.arm7).
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +18,7 @@ git checkout -q v1.25.0-blocks
 git apply "$HERE/ipv4_only.patch" "$HERE/arm7_safe.patch" "$HERE/lock_race.patch"
 git apply "$HERE/wifi_restart.patch"
 git apply "$HERE/wifi_mailbox.patch"
+git apply "$HERE/wifi_bmi.patch"
 make -f Makefile.arm9 -j8 ENABLE_LWIP=1
 make -f Makefile.arm7 -j8
 mkdir -p "$HERE/lib"
