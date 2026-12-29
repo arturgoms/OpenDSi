@@ -23,7 +23,7 @@ static void l_item(u16 *fb, int i, bool sel)
     if (r->num) {
         snprintf(s, sizeof(s), "%d%s", *r->num, r->val);
         int w = 64, x = 116, f = w * (*r->num - r->min) / (r->max - r->min);
-        rfill(fb, x, b.y + 8, w, 6, 3, sel ? RGB(4, 17, 22) : C_PALE, 31);
+        rfill(fb, x, b.y + 8, w, 6, 3, sel ? (DARK ? C_SEL_BOTTOM : RGB(4, 17, 22)) : C_PALE, 31);
         if (f > 5) rfill(fb, x, b.y + 8, f, 6, 3, v, 31);
         rfill(fb, x + f - (f > 5 ? 6 : 0), b.y + 6, 10, 10, 5, sel ? C_WHITE : C_CYAN, 31);
     }

@@ -55,7 +55,7 @@ cd src && make                     # makes OpenDSi.nds
 ## Credits and license
 
 Hardware facts: [GBATEK](https://problemkaputt.de/gbatek.htm) by Martin Korth. The SD card, file system and Wi-Fi drivers come from
-[BlocksDS](https://blocksds.skylyrac.net/). The font is [Nunito](src/tools/ui_assets/Nunito-OFL.txt).
+[BlocksDS](https://blocksds.skylyrac.net/). Native UI fonts are [Spleen](src/tools/ui_assets/Spleen-LICENSE.txt). The web upload interface uses [Nunito](src/tools/ui_assets/Nunito-OFL.txt).
 
 Copyright (C) 2026 HorrorPills and the OpenDSi contributors. OpenDSi is free software under the
 [GNU General Public License, version 3](LICENSE). There is no warranty. Parts from other projects keep their own licenses:

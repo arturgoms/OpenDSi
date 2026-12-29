@@ -32,8 +32,8 @@ typedef struct { u16 text, soft, gray, cyan, glow, card, line, pale, shade, ver,
 static const pal_t pals[2] = {
     { RGB(7, 7, 8), RGB(13, 15, 17), RGB(20, 22, 24), RGB(6, 22, 27), RGB(16, 27, 31), RGB(31, 31, 31), RGB(24, 28, 30), RGB(27, 30, 31), RGB(20, 25, 28), RGB(19, 22, 24), RGB(9, 17, 25),
       RGB(31, 31, 31), RGB(28, 30, 31), RGB(20, 28, 31), RGB(18, 27, 31) },       // logo charcoal #3C3C3C, logo cyan #33B1D8
-    { RGB(28, 29, 30), RGB(20, 23, 25), RGB(13, 16, 18), RGB(7, 23, 28), RGB(10, 24, 30), RGB(5, 7, 9), RGB(9, 13, 16), RGB(9, 12, 15), RGB(0, 1, 2), RGB(13, 16, 18), RGB(10, 18, 26),
-      RGB(3, 4, 5), RGB(2, 4, 7), RGB(6, 14, 19), RGB(5, 14, 19) },
+    { RGB(30, 28, 25), RGB(25, 22, 18), RGB(19, 16, 13), RGB(27, 18, 10), RGB(28, 21, 15), RGB(7, 5, 4), RGB(13, 9, 6), RGB(11, 8, 6), RGB(0, 0, 0), RGB(18, 15, 12), RGB(22, 16, 10),
+      RGB(3, 2, 2), RGB(1, 1, 1), RGB(8, 5, 3), RGB(7, 4, 2) },
 };
 static const pal_t *pal = &pals[0];
 #define DARK (pal == &pals[1])
@@ -46,6 +46,11 @@ static const pal_t *pal = &pals[0];
 #define C_LINE  pal->line
 #define C_PALE  pal->pale
 #define C_WHITE RGB(31, 31, 31)
+#define C_SEL_BORDER (DARK ? RGB(23, 14, 8) : RGB(4, 19, 24))
+#define C_SEL_TOP (DARK ? RGB(17, 10, 5) : RGB(9, 24, 29))
+#define C_SEL_BOTTOM (DARK ? RGB(12, 7, 4) : RGB(5, 20, 26))
+#define C_SEL_INK (DARK ? RGB(8, 4, 2) : RGB(4, 18, 23))
+#define C_ACCENT_INK (DARK ? RGB(3, 2, 1) : C_WHITE)
 
 bool (*ui_poll_hook)(void);
 bool ui_grid; // Opt-in game browser view.
@@ -70,11 +75,18 @@ AINL u16 blend(u16 d, u16 s, u32 a)   // a 0..31
 }
 
 // Image with a vertical offset and an alpha per column (dy / ca: NULL = 0 / 31).
-static bool logo_ink(const ui_img_t *im) { return DARK && (im == &ui_logo_dsi || im == &ui_logo_spark); }   // charcoal: light on a dark picture
+static u16 logo_ink(const ui_img_t *im)
+{
+    if (!DARK) return 0;
+    if (im == &ui_logo_dsi || im == &ui_logo_spark) return C_TEXT;
+    if (im == &ui_logo_open) return C_CYAN;
+    if (im == &ui_logo_feather) return C_GLOW;
+    return 0;
+}
 __attribute__((target("arm"))) static void draw_img_c(u16 *fb, const ui_img_t *im, int x0, int y0, u32 ga, const s8 *dy, const u8 *ca)
 {
     if (!ga) return;
-    const bool ink = logo_ink(im);
+    const u16 ink = logo_ink(im);
     for (int x = 0; x < im->w; x++) {
         int xx = x0 + x;
         u32 a0 = ca ? ga * ca[x] / 31 : ga;
@@ -82,7 +94,7 @@ __attribute__((target("arm"))) static void draw_img_c(u16 *fb, const ui_img_t *i
         int oy = y0 + (dy ? dy[x] : 0);
         for (int y = 0; y < im->h; y++) {
             int yy = oy + y; u32 a = im->a[y * im->w + x];
-            if ((unsigned)yy < 192 && a) fb[yy * 256 + xx] = blend(fb[yy * 256 + xx], ink ? C_TEXT : im->c[y * im->w + x], d31(a * a0));
+            if ((unsigned)yy < 192 && a) fb[yy * 256 + xx] = blend(fb[yy * 256 + xx], ink ? ink : im->c[y * im->w + x], d31(a * a0));
         }
     }
 }
@@ -223,16 +235,16 @@ static void rfill(u16 *fb, int x, int y, int w, int h, int r, u16 c, u32 a) { rf
 static void card(u16 *fb, int x, int y, int w, int h, int r, bool sel)
 {
     rf_from = h - r - 1; rfill(fb, x, y + 2, w, h, r, sel && !DARK ? RGB(8, 21, 26) : pal->shade, DARK ? 20 : 9); rf_from = 0;   // only its lower edge shows
-    if (sel) { rfill(fb, x, y, w, h, r, RGB(4, 19, 24), 31); rfill2(fb, x + 1, y + 1, w - 2, h - 2, r - 1, RGB(9, 24, 29), RGB(5, 20, 26), 31); }
+    if (sel) { rfill(fb, x, y, w, h, r, C_SEL_BORDER, 31); rfill2(fb, x + 1, y + 1, w - 2, h - 2, r - 1, C_SEL_TOP, C_SEL_BOTTOM, 31); }
     else { rfill(fb, x, y, w, h, r, C_LINE, 31); rfill(fb, x + 1, y + 1, w - 2, h - 2, r - 1, C_CARD, 31); }
 }
 static void text_mid(u16 *fb, const ui_font_t *f, int cx, int by, int bh, const char *s, u16 c) { draw_text(fb, f, cx - text_w(f, s) / 2, cap_y(f, by, bh), s, c, 31); }
-static void key_cap(u16 *fb, int x, int y, char k, bool gray, u32 ga)   // a round (A) or a pill [L]
+static void key_cap(u16 *fb, int x, int y, char k, bool gray, u32 ga)   // button label
 {
     bool lr = k == 'L' || k == 'R';
     int w = lr ? 14 : 13;
-    rrect(fb, x, y, w, 13, lr ? 4 : 7, 0, gray ? C_GRAY : C_CYAN, ga);
-    draw_char_c(fb, &ui_font_xs, x, y, w, 13, k, C_WHITE, ga);
+    rfill(fb, x, y, w, 13, 0, gray ? C_GRAY : C_CYAN, ga);
+    draw_char_c(fb, &ui_font_xs, x, y, w, 13, k, C_ACCENT_INK, ga);
 }
 
 // Airy background: white to pale aqua, soft light bubbles, a gentle wave band.
@@ -463,9 +475,10 @@ static const span_t *spans_of(const ui_img_t *im)
             }
             sp[i].ta = malloc((size_t)im->w * im->h);
             sp[i].tc = malloc((size_t)im->w * im->h * 2);
+            const u16 ink = logo_ink(im);
             if (sp[i].ta && sp[i].tc)
                 for (int x = 0; x < im->w; x++) for (int y = 0; y < im->h; y++) {
-                    sp[i].ta[x * im->h + y] = im->a[y * im->w + x]; sp[i].tc[x * im->h + y] = logo_ink(im) ? C_TEXT : im->c[y * im->w + x];
+                    sp[i].ta[x * im->h + y] = im->a[y * im->w + x]; sp[i].tc[x * im->h + y] = ink ? ink : im->c[y * im->w + x];
                 }
             else { free(sp[i].ta); free(sp[i].tc); sp[i].ta = NULL; sp[i].tc = NULL; }
             return &sp[i];
@@ -1212,7 +1225,7 @@ static void bro_tabs(int tab)
     rfill(fb, tab_start() + tab * pitch + (pitch - highlight) / 2, TAB_Y + 1, highlight, 13, highlight / 2, tab ? C_CYAN : RGB(31, 27, 14), 31);
     draw_img(fb, &ui_star_s, tab_x(0), TAB_Y + 3, 31);
     for (int t = 1; t < ntab; t++) {
-        u16 color = t == tab ? C_WHITE : C_TEXT;
+        u16 color = t == tab ? C_ACCENT_INK : C_TEXT;
         if (tabc[t] == '/') folder_mark(fb, tab_x(t) + 1, TAB_Y + 4, 7, 7, color);
         else draw_char_c(fb, &ui_font_tab, tab_x(t) - 1, TAB_Y + 1, 10, 13, tabc[t], color, 31);
     }
@@ -1242,7 +1255,7 @@ static void grid_cell(u16 *fb, int i, bool sel)
     else {
         const char *label = kind == 1 ? "NDS" : kind == 2 ? "GBA" : "FILE";
         rfill(fb, b.x + 8, b.y + 9, 33, 30, 5, sel ? C_WHITE : C_PALE, 31);
-        text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 9, 30, label, sel ? RGB(4, 18, 23) : C_TEXT);
+        text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 9, 30, label, sel ? C_SEL_INK : C_TEXT);
     }
     if (fav_find(path) >= 0) draw_img(fb, &ui_star_s, b.x + b.w - 12, b.y + 3, 31);
 }
@@ -1273,7 +1286,7 @@ static void list_row(u16 *fb, int i, bool sel)
     box_t b = row_box(i); int y = b.y;
     rfill(fb, ROW_X, y, ROW_W, ROW_H, 0, C_CARD, 31);
     if (i >= bro_cnt) return;
-    if (sel) rfill2(fb, ROW_X, y + 1, ROW_W, ROW_H - 2, 7, RGB(8, 23, 28), RGB(5, 20, 26), 31);
+    if (sel) rfill2(fb, ROW_X, y + 1, ROW_W, ROW_H - 2, 7, DARK ? C_SEL_TOP : RGB(8, 23, 28), C_SEL_BOTTOM, 31);
     else if (i - bro_top < ROWS - 1 && i + 1 < bro_cnt) rfill(fb, ROW_X + 6, y + ROW_H - 1, ROW_W - 12, 1, 0, C_PALE, 31);
     const char *nm; bool isd = false, fav, rec = false;
     if (bro_star) { nm = base(star_path(i)); rec = i < nrec; fav = fav_find(star_path(i)) >= 0; }
@@ -1282,7 +1295,7 @@ static void list_row(u16 *fb, int i, bool sel)
     const char *tag = isd ? "DIR" : k == 1 ? "NDS" : "GBA";
     u16 tc = isd ? C_GRAY : k == 1 ? C_CYAN : pal->gba;
     rfill(fb, ROW_X + 5, y + 4, 32, 13, 6, sel ? C_WHITE : tc, 31);
-    text_mid(fb, &ui_font_xs, ROW_X + 21, y + 4, 13, tag, sel ? RGB(4, 18, 23) : C_WHITE);
+    text_mid(fb, &ui_font_xs, ROW_X + 21, y + 4, 13, tag, sel ? C_SEL_INK : C_ACCENT_INK);
     char s[160];
     snprintf(s, sizeof(s), "%s", nm);
     char *dot = strrchr(s, '.'); if (dot && k) *dot = 0;
