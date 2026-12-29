@@ -505,6 +505,7 @@ static bool scan_pending(void)
         BOOTLOG("NET", "state=scan_ready ms=%lu", (unsigned long)(now - radio_t0));
     } else if (now - radio_t0 >= 12000) {
         BOOTLOG("NET", "state=scan_restart_timeout phase=%d mode=%u", radio_rst, *WifiData);
+        net_radio_note("scan_restart_timeout");
         radio_rst = RADIO_READY;
         radio_used = true;
         join_wait = have_ap = false;

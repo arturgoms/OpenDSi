@@ -138,7 +138,7 @@ DEPS		:= $(OBJS:.o=.d)
 
 all: $(ELF)
 
-$(ELF): $(OBJS)
+$(ELF): $(OBJS) $(wildcard ../third_party/dswifi_ipv4/lib/libdswifi7.a)
 	@echo "  LD.7    $@"
 	$(V)$(LD) -o $@ $(OBJS) $(LDFLAGS)
 
