@@ -73,7 +73,7 @@ COLD static int game_delete(int cur)                                            
     int r = delete_ask(p);
     ui_where = 2; ti_look = -1; top_status(true);
     if (r == -2) return -1;
-    return star && star_n() ? 0 : !nent ? 1 : tab_of(cur < nent ? cur : nent - 1);      // the last game of a letter can be gone
+    return star ? bro_star - 1 : !nent ? 2 : tab_of(cur < nent ? cur : nent - 1);      // the last game of a letter can be gone
 }
 static bool u_pressed(void)
 {

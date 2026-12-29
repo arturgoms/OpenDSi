@@ -449,14 +449,14 @@ void ui_self(int argc, char **argv)
     if (self_path[0] != '/') snprintf(self_path, sizeof(self_path), "%s", stat("/OpenDSi.nds", &s) ? "" : "/OpenDSi.nds");
     BOOTLOG("BOOT", "argv=%s self=%s", p, self_path);
 }
-void ui_restart_block(u16 *b)
+__attribute__((noinline, section(".latez"))) static void restart_path(u16 *b, const char *path)
 {
     u16 *n = b + 0x38 / 2;
-    if (!isDSiMode() || !self_path[0]) return;
+    if (!isDSiMode() || !path[0]) return;
     for (int i = 0; i < 0x200; i++) b[i] = 0;
     memcpy(b, "AutoLoadInfo", 12); b[6] = 0x3F0; b[8] = 1;
     for (const char *q = "sdmc:"; *q;) *n++ = (u8)*q++;
-    for (const u8 *q = (const u8 *)self_path; *q;) {                     // UTF-8 -> 16 bit
+    for (const u8 *q = (const u8 *)path; *q;) {                     // UTF-8 -> 16 bit
         u32 v = *q++;
         if (v >= 0xE0 && q[0] && q[1]) { v = (v & 15) << 12 | (q[0] & 63u) << 6 | (q[1] & 63u); q += 2; }
         else if (v >= 0xC0 && q[0]) v = (v & 31) << 6 | (*q++ & 63u);
@@ -465,7 +465,32 @@ void ui_restart_block(u16 *b)
     b[7] = swiCRC16(0xFFFF, b + 8, 0x3F0);
     DC_FlushRange(b, 0x400);
 }
+void ui_restart_block(u16 *b) { restart_path(b, self_path); }
 void ui_restart_self(void) { uintptr_t at = 0x02000800; asm("" : "+r"(at)); ui_restart_block((u16 *)at); }
+
+// Start the cartridge loader through Unlaunch, with clean boot state.
+__attribute__((noinline, section(".latez"))) static int ui_slot1(void)
+{
+    const char *path = "/slot1launch.dsi";
+    struct stat st;
+    if (!isDSiMode()) {
+        const char *const l[] = { "Slot-1 requires DSi mode." };
+        return ask("Slot-1", l, 1, "OK", NULL) == -2 ? -2 : 0;
+    }
+    if (stat(path, &st) || !S_ISREG(st.st_mode)) path = "/_nds/TWiLightMenu/slot1launch.srldr";
+    if (stat(path, &st) || !S_ISREG(st.st_mode)) {
+        const char *const l[] = { "Slot-1 launcher missing.", "Install slot1launch.dsi on the SD." };
+        return ask("Slot-1", l, 2, "OK", NULL) == -2 ? -2 : 0;
+    }
+    upd_stop();
+    net_shutdown();
+    BOOTLOG("SLOT1", "loader=%s", path);
+    tm_flush();
+    uintptr_t at = 0x02000800; asm("" : "+r"(at));
+    restart_path((u16 *)at, path);
+    systemReboot();
+    for (;;) { crash_main_beat++; swiWaitForVBlank(); }
+}
 
 // UITEST n (autorun): the home screen and the browser with n made-up key presses; the log has the missed pictures and the time of each part.
 static void test_log(const char *what)
