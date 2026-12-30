@@ -171,7 +171,7 @@ ACT_UI_FN static void act_library(const activity_view_t *view, int cursor, int s
 {
     pixel_rect(bot_buf, 0, 0, 256, 192, pixel_bg());
     char count[32]; snprintf(count, sizeof(count), "%u / %u", view->count ? cursor + 1 : 0, (unsigned)view->count);
-    act_header(bot_buf, activity_order_name(order), count);
+    act_header(bot_buf, activity_order_name(order), view->count ? "A REMOVE" : count);
     if (!view->count) text_mid(bot_buf, &ui_font_s, 128, 83, 18, "Your library is empty", C_SOFT);
     for (int i = 0; i < ACT_ROWS && scroll + i < (int)view->count; i++)
         act_row(bot_buf, ACT_ROW_Y + i * ACT_ROW_H, view->games + scroll + i, scroll + i == cursor, false, cache);
@@ -252,19 +252,36 @@ ACT_UI_FN static void act_overview(const activity_view_t *library, act_art_cache
         draw_text(top_buf, &ui_font_s, 58, cap_y(&ui_font_s, 141, 32), title, C_TEXT, 31);
     } else text_mid(top_buf, &ui_font_s, 128, 140, 30, "--", C_TEXT);
     pixel_rect(bot_buf, 0, 0, 256, 192, pixel_bg());
-    act_header(bot_buf, "Activity Log", NULL);
-    static const char *const labels[] = {"Back", "Daily View", "List View"};
-    for (int i = 0; i < 3; i++) {
-        int x = 8 + i * 82;
-        pixel_panel(bot_buf, x, 51, 76, 92, i == selected);
-        u16 ink = i == selected ? C_WHITE : pixel_accent();
-        if (!i) {
-            pixel_rect(bot_buf, x + 23, 81, 30, 5, ink);
-            for (int j = 0; j < 13; j++) pixel_rect(bot_buf, x + 22 + j, 81 - j, 3, 5 + j * 2, ink);
-        } else if (i == 1) pixel_symbol(bot_buf, 8, x + 14, 65, 3, ink);
-        else for (int j = 0; j < 3; j++) { pixel_rect(bot_buf, x + 19, 73 + j * 11, 6, 6, ink); pixel_rect(bot_buf, x + 30, 75 + j * 11, 28, 3, ink); }
-        text_mid(bot_buf, &ui_font_s, x + 38, 116, 19, labels[i], i == selected ? C_WHITE : C_TEXT);
+    act_header(bot_buf, "Personal records", library->partial ? "PARTIAL" : NULL);
+    pixel_panel(bot_buf, 8, 24, 240, 134, false);
+    const activity_game_t *most = NULL;
+    for (size_t i = 0; i < library->count; i++) {
+        const activity_game_t *g = library->games + i;
+        if (!most || g->total > most->total || (g->total == most->total && g->last > most->last)) most = g;
     }
+    draw_text(bot_buf, &ui_font_xs, 16, 30, "Most played game", C_SOFT, 31);
+    if (most) {
+        act_art_t *art = act_art(cache, most);
+        act_icon(bot_buf, art, 16, 47, false);
+        char title[128]; snprintf(title, sizeof(title), "%s", art->name); fit(&ui_font_s, title, 180);
+        draw_text(bot_buf, &ui_font_s, 56, 47, title, C_TEXT, 31);
+        act_duration(total, sizeof(total), most->total);
+        draw_text(bot_buf, &ui_font_xs, 56, 65, total, C_SOFT, 31);
+    } else draw_text(bot_buf, &ui_font_s, 16, 51, "--", C_TEXT, 31);
+    pixel_rect(bot_buf, 14, 86, 228, 1, pixel_line());
+    draw_text(bot_buf, &ui_font_xs, 16, 94, "Most active day", C_SOFT, 31);
+    if (library->count) {
+        act_date(date, sizeof(date), library->best_day, false);
+        act_duration(total, sizeof(total), library->best_day_seconds);
+        draw_text(bot_buf, &ui_font_s, 16, 110, date, C_TEXT, 31);
+        draw_text(bot_buf, &ui_font_s, 238 - text_w(&ui_font_s, total), 110, total, C_TEXT, 31);
+    } else draw_text(bot_buf, &ui_font_s, 16, 110, "--", C_TEXT, 31);
+    pixel_rect(bot_buf, 14, 130, 228, 1, pixel_line());
+    char streak[32]; snprintf(streak, sizeof(streak), "%lu %s", (unsigned long)library->longest_streak, library->longest_streak == 1 ? "day" : "days");
+    draw_text(bot_buf, &ui_font_xs, 16, 140, "Longest streak", C_SOFT, 31);
+    draw_text(bot_buf, &ui_font_s, 238 - text_w(&ui_font_s, streak), 138, streak, C_TEXT, 31);
+    static const char *const labels[] = {"Back", "Daily View", "List View"};
+    for (int i = 0; i < 3; i++) act_button(bot_buf, 7 + i * 82, 165, 78, 25, labels[i], i == selected);
     top_rows(0, 192); bot_rows(0, 192);
 }
 
@@ -318,7 +335,7 @@ ACT_UI_FN static int ui_activity(void)
             if ((kr & KEY_LEFT) && menu) { menu--; redraw = true; }
             if ((kr & KEY_RIGHT) && menu < 2) { menu++; redraw = true; }
             bool open = kd & KEY_A;
-            if (touch && t.py >= 51 && t.py < 143 && t.px >= 8 && t.px < 248 && (t.px - 8) % 82 < 76) { menu = (t.px - 8) / 82; open = true; }
+            if (touch && t.py >= 165 && t.py < 190 && t.px >= 7 && t.px < 249 && (t.px - 7) % 82 < 78) { menu = (t.px - 7) / 82; open = true; }
             if (open) { if (!menu) break; mode = menu == 1 ? 2 : 1; redraw = true; }
         } else if (mode == 1) {
             int prev = cursor;
@@ -329,6 +346,26 @@ ACT_UI_FN static int ui_activity(void)
                 if (row < (int)library.count) cursor = row;
             }
             if (prev != cursor) redraw = true;
+            if ((kd & KEY_A) && library.count) {
+                activity_game_t *g = library.games + cursor;
+                char name[128]; act_name(name, sizeof(name), g);
+                fit(&ui_font_s, name, 220);
+                const char *lines[] = { name, "Remove all activity for this game?", "Games and saves are kept." };
+                int choice = ask("Remove activity?", lines, 3, "Cancel", "Remove");
+                if (choice == -2) { result = UI_POLL; break; }
+                if (choice == 1) {
+                    if (activity_remove_game(g->kind, g->path)) {
+                        activity_view_load(&library, 0); activity_view_sort(&library, order);
+                        daily_loaded = false;
+                        cursor = scroll = 0;
+                    } else {
+                        const char *error[] = { "Could not update the activity log.", "Please try again." };
+                        if (ask("Activity Log", error, 2, "OK", NULL) == -2) { result = UI_POLL; break; }
+                    }
+                }
+                sel_box.h = 0; ui_where = 5; redraw = true;
+                continue;
+            }
             if ((kd & KEY_Y) || (touch && t.py >= 165 && t.px >= 64 && t.px < 169)) {
                 order = (order + 1) % ACT_ORDER_COUNT; activity_view_sort(&library, order); cursor = scroll = 0; redraw = true;
             }

@@ -51,6 +51,23 @@ COLD static uint32_t overlap(const activity_record_t *r, uint32_t day)
     return until > from ? (uint32_t)(until - from) : 0;
 }
 
+typedef struct { uint32_t day; uint64_t seconds; } played_day_t;
+COLD static bool add_day(played_day_t **days, size_t *count, size_t *capacity, uint32_t day, uint32_t seconds)
+{
+    size_t lo = 0, hi = *count;
+    while (lo < hi) { size_t mid = lo + (hi - lo) / 2; if ((*days)[mid].day < day) lo = mid + 1; else hi = mid; }
+    if (lo < *count && (*days)[lo].day == day) { (*days)[lo].seconds += seconds; return true; }
+    if (*count == *capacity) {
+        size_t cap = *capacity ? *capacity * 2 : 32;
+        played_day_t *next = realloc(*days, cap * sizeof(*next));
+        if (!next) return false;
+        *days = next; *capacity = cap;
+    }
+    memmove(*days + lo + 1, *days + lo, (*count - lo) * sizeof(**days));
+    (*days)[lo] = (played_day_t){day, seconds}; (*count)++;
+    return true;
+}
+
 COLD void activity_view_load(activity_view_t *view, uint32_t day)
 {
     activity_view_free(view);
@@ -58,12 +75,26 @@ COLD void activity_view_load(activity_view_t *view, uint32_t day)
     if (!f) return;
     static activity_record_t r, previous;
     bool have_previous = false;
+    played_day_t *days = NULL;
+    size_t day_count = 0, day_capacity = 0;
     uint32_t first_day = day >= (ACT_GRAPH_DAYS - 1) * ACT_DAY_SECONDS ? day - (ACT_GRAPH_DAYS - 1) * ACT_DAY_SECONDS : 0;
     while (fread(&r, sizeof(r), 1, f) == 1) {
         if (!activity_valid(&r) || r.state == ACT_PENDING) continue;
         if (have_previous && previous.id == r.id && previous.started == r.started && !strcmp(previous.path, r.path)) continue;
         previous = r;
         have_previous = true;
+        if (!day) {
+            // Count launch-only sessions too; an exact midnight end does not add a day.
+            uint64_t end = (uint64_t)r.started + r.seconds;
+            uint64_t last = r.seconds ? end - 1 : r.started;
+            if (last > UINT32_MAX) last = UINT32_MAX;
+            for (uint64_t date = r.started / ACT_DAY_SECONDS * (uint64_t)ACT_DAY_SECONDS;
+                 date <= last; date += ACT_DAY_SECONDS) {
+                if (!add_day(&days, &day_count, &day_capacity, (uint32_t)date, overlap(&r, (uint32_t)date))) {
+                    view->partial = true; break;
+                }
+            }
+        }
         uint32_t seconds = day ? overlap(&r, day) : r.seconds;
         if (day) {
             for (unsigned i = 0; i < ACT_GRAPH_DAYS; i++) view->graph[i] += overlap(&r, first_day + i * ACT_DAY_SECONDS);
@@ -83,6 +114,16 @@ COLD void activity_view_load(activity_view_t *view, uint32_t day)
         if (last > g->last) g->last = last;
     }
     fclose(f);
+    uint32_t streak = 0;
+    for (size_t i = 0; i < day_count; i++) {
+        streak = i && days[i].day - days[i - 1].day == ACT_DAY_SECONDS ? streak + 1 : 1;
+        if (streak > view->longest_streak) view->longest_streak = streak;
+        // A tie goes to the most recent day.
+        if (days[i].seconds >= view->best_day_seconds) {
+            view->best_day_seconds = days[i].seconds; view->best_day = days[i].day;
+        }
+    }
+    free(days);
 }
 
 static int current_order;

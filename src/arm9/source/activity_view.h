@@ -18,6 +18,8 @@ typedef struct {
     activity_game_t *games;
     size_t count, capacity;
     uint64_t total, graph[ACT_GRAPH_DAYS];
+    uint64_t best_day_seconds;
+    uint32_t best_day, longest_streak;
     bool partial;
 } activity_view_t;
 

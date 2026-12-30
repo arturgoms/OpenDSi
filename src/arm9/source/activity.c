@@ -100,6 +100,46 @@ COLD void activity_game_key(const activity_record_t *r, char *out, size_t size)
     else snprintf(out, size, "%s", r->path);
 }
 
+// Rewrite whole sectors; keep a backup and restore it if the final rename fails.
+COLD bool activity_remove_game(unsigned kind, const char *key)
+{
+    if (!key || !key[0] || active) return false;
+    char backup[128];
+    unsigned i;
+    for (i = 0; i < 100; i++) {
+        snprintf(backup, sizeof(backup), ACTIVITY_LOG ".before-remove-%u", i);
+        if (access(backup, F_OK) != 0) break;
+    }
+    if (i == 100) return false;
+    FILE *in = fopen(ACTIVITY_LOG, "rb");
+    if (!in) return false;
+    FILE *out = fopen(ACTIVITY_LOG ".remove-tmp", "wb");
+    if (!out) { fclose(in); return false; }
+    activity_record_t r;
+    char record_key[256];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(&r, 1, sizeof(r), in)) != 0) {
+        if (n == sizeof(r) && activity_valid(&r) && r.kind == kind) {
+            activity_game_key(&r, record_key, sizeof(record_key));
+            if (!strcmp(record_key, key)) continue;
+        }
+        if (fwrite(&r, 1, n, out) != n) { ok = false; break; }
+        cothread_yield();
+    }
+    if (ferror(in)) ok = false;
+    if (fclose(in)) ok = false;
+    if (fflush(out) || fsync(fileno(out))) ok = false;
+    if (fclose(out)) ok = false;
+    if (!ok) { remove(ACTIVITY_LOG ".remove-tmp"); return false; }
+    if (rename(ACTIVITY_LOG, backup)) { remove(ACTIVITY_LOG ".remove-tmp"); return false; }
+    if (rename(ACTIVITY_LOG ".remove-tmp", ACTIVITY_LOG)) {
+        rename(backup, ACTIVITY_LOG);
+        return false;
+    }
+    return true;
+}
+
 COLD bool activity_begin_slot(const char *self_path, const char code[5], const char *title)
 {
     const char *name = !strcmp(code, "DSPI") ? "DSpico" : code[0] && title[0] ? title : "Slot-1";

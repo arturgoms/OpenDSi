@@ -1,5 +1,12 @@
 # Changelog
 
+## OpenUI 0.5.8.26
+
+- Remove all activity for a selected game from List View with A, after confirmation. Games and saves are preserved, and the original history is backed up.
+- Overview now shows personal records: most played game with its icon and total time, most active day, and longest streak of days played.
+- Personal records account for sessions crossing midnight and recalculate after removing history.
+- All changes in this release are limited to Activity Log.
+
 ## OpenUI 0.5.8.25
 
 - Darker default theme with neutral black and gray tones.
