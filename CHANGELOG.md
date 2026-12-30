@@ -1,5 +1,12 @@
 # Changelog
 
+## OpenUI 0.5.8.25
+
+- Darker default theme with neutral black and gray tones.
+- Fixed the black screen in Might & Magic: Clash of Heroes for supported USA and European revisions.
+- Press Y in Recents to remove the selected game from the list, with confirmation. Game and save files are preserved.
+- Based on 0.5.8.24, retaining its Wi-Fi driver and Activity Log behavior.
+
 ## 0.5.8
 
 - Fixed missing text and graphics in some GBA games.

@@ -459,6 +459,16 @@ static void hook9(void)
     R32(v) = (uint32_t)(uintptr_t)irq9;
 }
 __attribute__((section(".text.0"), naked, used)) void entry(void) { __asm__("b page\n b raw\n b dma\n b lock\n b cmd"); }   // +0, +4, +8, +12, +16
+static void apfix_page(uint32_t rom, uint8_t *dst)
+{
+    if (!SH->pad[1]) return;
+    const cardaprec_t *r = (const cardaprec_t *)CARD_APFIX;
+    uint32_t lo = 0, hi = SH->pad[1];
+    while (lo < hi) { uint32_t mid = (lo + hi) >> 1; if (r[mid].offset < rom) lo = mid + 1; else hi = mid; }
+    const uint8_t *data = (const uint8_t *)(CARD_APFIX + SH->pad[1] * sizeof(cardaprec_t));
+    for (uint32_t i = lo; i < SH->pad[1] && r[i].offset < rom + 512; i++)
+        for (uint32_t k = 0; k < r[i].size; k++) dst[r[i].offset - rom + k] = data[r[i].data + k];
+}
 __attribute__((used)) void page(uint32_t rom, uint32_t *dst)
 {
     win_off();
@@ -474,6 +484,7 @@ __attribute__((used)) void page(uint32_t rom, uint32_t *dst)
     const uint32_t *p = (const uint32_t *)(uintptr_t)(CARD_SLOT(s - 1) + off), *e = p + 128;
     __asm__ volatile("1: ldmia %0!, {r2-r6, r8, r9, r12}\n stmia %1!, {r2-r6, r8, r9, r12}\n cmp %0, %2\n bne 1b"
                      : "+r"(p), "+r"(dst) : "r"(e) : "r2", "r3", "r4", "r5", "r6", "r8", "r9", "r12", "cc", "memory");
+    apfix_page(rom, (uint8_t *)((uintptr_t)dst - 512));
     // The card DMA writes to RAM; this copy is in the data cache. Out with it: the ARM7 (sound data), DMA and the instruction fetch read RAM.
     for (uint32_t a = ((uint32_t)(uintptr_t)dst - 512) & ~31u; a < (uint32_t)(uintptr_t)dst; a += 32) dc_clean(a);
     drain();

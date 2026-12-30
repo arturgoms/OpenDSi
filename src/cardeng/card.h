@@ -23,6 +23,7 @@
 #define CARD_SLOT(k) ((k) < CARD_SLOTS_A ? 0x02400000u + (k) * CARD_BLK : 0x02800000u + ((k) - CARD_SLOTS_A) * CARD_BLK)
 #define CARD_EXT_MAX 1024u
 typedef struct { uint32_t file, disk, n; } cardext_t;                 // file sector, card sector, sectors
+typedef struct { uint32_t offset, data; uint16_t size, pad; } cardaprec_t;
 typedef struct {
     volatile uint32_t req, sector, dst, count, vbl9, p0[3];            // ARM9 writes: request number, first file sector, address, sectors (| first SD command << 8 | the others << 16); test: its interrupts
     volatile uint32_t cur, prog, errs, polls, p1[4];                          // ARM7 writes: request in work, its sectors ready, SD errors
@@ -54,6 +55,8 @@ _Static_assert(sizeof(cardsh_t) <= CARD_ACTIVITY - CARD_SH, "CARD_BOX");
 #define CARD_SPILOG  0x02FC8000u           // test: {bytes sent, bytes read, width, first 8 bytes} per save chip command, 2048 entries of 16 bytes
 #define CARD_SHOT    0x02D00000u           // test: what the ARM9 saw (eng9.c shot)
 #define CARD_SHOT_N  0x60000u
+#define CARD_APFIX   0x02FD0000u           // AP IPS records and byte data supplied by the ARM9 loader
+#define CARD_APFIX_N 0x00020000u
 #define CARD_REC9    CARD_TRACE             // a recorded player's run: 16 bytes per picture from each CPU, the last 2048 pictures
 #define CARD_REC7    CARD_SPILOG
 #define CARD_REC_N   2048u

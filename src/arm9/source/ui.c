@@ -35,8 +35,8 @@ typedef struct { u16 text, soft, gray, cyan, glow, card, line, pale, shade, ver,
 static const pal_t pals[2] = {
     { RGB(7, 7, 8), RGB(13, 15, 17), RGB(20, 22, 24), RGB(6, 22, 27), RGB(16, 27, 31), RGB(31, 31, 31), RGB(24, 28, 30), RGB(27, 30, 31), RGB(20, 25, 28), RGB(19, 22, 24), RGB(9, 17, 25),
       RGB(31, 31, 31), RGB(28, 30, 31), RGB(20, 28, 31), RGB(18, 27, 31) },       // logo charcoal #3C3C3C, logo cyan #33B1D8
-    { RGB(30, 28, 25), RGB(25, 22, 18), RGB(19, 16, 13), RGB(27, 18, 10), RGB(28, 21, 15), RGB(7, 5, 4), RGB(13, 9, 6), RGB(11, 8, 6), RGB(0, 0, 0), RGB(18, 15, 12), RGB(22, 16, 10),
-      RGB(3, 2, 2), RGB(1, 1, 1), RGB(8, 5, 3), RGB(7, 4, 2) },
+    { RGB(30, 30, 30), RGB(24, 24, 24), RGB(18, 18, 18), RGB(22, 22, 22), RGB(27, 27, 27), RGB(3, 3, 3), RGB(7, 7, 7), RGB(5, 5, 5), RGB(0, 0, 0), RGB(18, 18, 18), RGB(20, 20, 20),
+      RGB(1, 1, 1), RGB(0, 0, 0), RGB(2, 2, 2), RGB(1, 1, 1) },              // matte black
 };
 static pal_t active_palette;
 static const pal_t *pal = &pals[0];
@@ -105,11 +105,11 @@ __attribute__((noinline, section(".latez"))) static void palette_apply(bool dark
     dark_palette = dark;
     active_palette = pals[dark];
     pal = &active_palette;
-    select_border = dark ? RGB(23,14,8) : RGB(4,19,24);
-    select_top = dark ? RGB(17,10,5) : RGB(9,24,29);
-    select_bottom = dark ? RGB(12,7,4) : RGB(5,20,26);
-    select_ink = dark ? RGB(8,4,2) : RGB(4,18,23);
-    accent_ink = dark ? RGB(3,2,1) : C_WHITE;
+    select_border = dark ? RGB(15,15,15) : RGB(4,19,24);
+    select_top = dark ? RGB(8,8,8) : RGB(9,24,29);
+    select_bottom = dark ? RGB(5,5,5) : RGB(5,20,26);
+    select_ink = dark ? RGB(2,2,2) : RGB(4,18,23);
+    accent_ink = dark ? RGB(0,0,0) : C_WHITE;
     if (!ui_accent) return;
 
     const accent_t *a = &accents[ui_accent];
@@ -498,6 +498,7 @@ static void draw_batt(u16 *fb, int x, int y, u32 ga)   // 22 x 11 body, a cap, 4
 static int ui_hints = 1;                // 0: no button hints (questions: the buttons are on the bottom screen)
 static char st_net[40];                 // what the last draw_status showed for Wi-Fi
 static bool st_browse;
+static bool recent_tab_hint;
 static void net_look(char *s) { snprintf(s, sizeof(st_net), "%d%.36s", net_ui_state(), net_ui_text()); }
 static void draw_status(u16 *fb, u32 ga, bool browse)   // the four corners
 {
@@ -506,7 +507,7 @@ static void draw_status(u16 *fb, u32 ga, bool browse)   // the four corners
     int w = text_w(&ui_font_s, sd_txt);
     if (w) draw_tint(fb, &ui_sdg, 256 - 8 - w - 13, 4, C_CYAN, ga);
     draw_text(fb, &ui_font_s, 256 - 8 - w, cap_y(&ui_font_s, 4, 12), sd_txt, C_SOFT, ga);
-    struct { char k; const char *t; } h2[3] = { { 'A', "Open" }, { browse ? 'X' : 'Y', browse ? "Favorite" : "Tools" }, { 'Y', "Delete" } };
+    struct { char k; const char *t; } h2[3] = { { 'A', "Open" }, { browse ? 'X' : 'Y', browse ? "Favorite" : "Tools" }, { 'Y', browse && recent_tab_hint ? "Remove" : "Delete" } };
     int n = ui_hints == 0 ? 0 : browse ? 3 : net_dev() ? 2 : 1, x = 250;                                  // Tools: development consoles only
     for (int i = n - 1; i >= 0; i--) {                                                // right-aligned
         x -= text_w(&ui_font_s, h2[i].t);
@@ -1536,6 +1537,20 @@ __attribute__((noinline, section(".latez"))) static void path_parent(char *out, 
 }
 
 static int game_delete(int cur);                                                   // ui_upload.h
+static int ask(const char *title, const char *const *ln, int n, const char *b0, const char *b1);
+__attribute__((noinline, section(".latez"))) static int recent_remove(int index)
+{
+    char name[256]; snprintf(name, sizeof(name), "%s", base(recs[index]));
+    fit(&ui_font_s, name, 218);
+    const char *lines[] = { name, "Remove from recent games?", "The game and save are kept." };
+    int answer = ask("Recent games", lines, 3, "Cancel", "Remove");
+    if (answer == 1) {
+        memmove(recs[index], recs[index + 1], (size_t)(nrec - index - 1) * sizeof(recs[0]));
+        nrec--; memset(recs[nrec], 0, sizeof(recs[0]));
+        list_save(REC_FILE, recs, nrec);
+    }
+    return answer;
+}
 int ui_browse(int what, char *out, int out_n)
 {
     ui_open0 = tm_us();
@@ -1559,7 +1574,7 @@ int ui_browse(int what, char *out, int out_n)
     void (*draw_page)(int) = ui_grid ? grid_page : list_page;
     fade_t rf = { cur, cur, FADE };
     bool all = true, redraw_top = true, redraw_tabs = true, fresh = false; int part = 0;
-    ti_look = -1; top_status(true);
+    ti_look = -1; recent_tab_hint = tab == 0; top_status(true);
     for (;;) {
         bro_star = tab < 2 ? tab + 1 : 0; bro_cnt = bro_star ? star_n() : nent;
         if (cur >= bro_cnt) cur = bro_cnt ? bro_cnt - 1 : 0;
@@ -1666,7 +1681,10 @@ int ui_browse(int what, char *out, int out_n)
             fav_toggle(p); all = redraw_top = true;
         }
         if ((d & KEY_Y) && cnt && (star || !ent_isdir[cur])) {
-            if ((tab = game_delete(cur)) < 0) return UI_POLL;
+            if (bro_star == 1) {
+                if (recent_remove(cur) == -2) return UI_POLL;
+                sel_box.h = 0; ui_where = 2;
+            } else if ((tab = game_delete(cur)) < 0) return UI_POLL;
             all = redraw_top = redraw_tabs = true;                                  // part is 0 or 1: "all" starts again
             continue;
         }
@@ -1681,7 +1699,7 @@ int ui_browse(int what, char *out, int out_n)
         if (d & KEY_SELECT) return UI_BACK;
         if (d & KEY_START) return UI_SETTINGS;
         if (cur != ocur || tab != otab) redraw_top = true;
-        if (tab != otab) { redraw_tabs = true; if (tab < 2 || otab < 2) all = true; }
+        if (tab != otab) { redraw_tabs = true; if (tab < 2 || otab < 2) all = true; recent_tab_hint = tab == 0; top_status(true); }
     }
 }
 

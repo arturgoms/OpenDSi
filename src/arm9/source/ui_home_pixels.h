@@ -104,7 +104,7 @@ static void pixel_home_top(u16 *fb)
     u16 background = pixel_bg();
     pixel_rect(fb, 0, 0, 256, 192, background);
     // A subtle native-pixel dot grid frames the wordmark.
-    u16 dot = ui_accent ? blend(pixel_bg(), C_LINE, 10) : DARK ? RGB(5,3,2) : RGB(25,28,29);
+    u16 dot = (DARK || ui_accent) ? blend(pixel_bg(), C_LINE, 10) : RGB(25,28,29);
     for (int y = 31; y < 160; y += 8)
         for (int x = 7; x < 256; x += 8) pixel_rect(fb, x, y, 1, 1, dot);
     pixel_panel(fb, 12, 42, 232, 108, false);

@@ -17,6 +17,9 @@
 #include "nds_loader.h"
 #include "net.h"
 #include "telemetry.h"
+#include "../../cardeng/card.h"
+#include "chne_apfix_bin.h"
+#include "chnp_apfix_bin.h"
 
 // ------------------------------------------------------------ header --
 
@@ -78,6 +81,80 @@ static void parse_header(const uint8_t *h, ndsinfo_t *i)
         i->arm7i_off = rd32(h + 0x1D0); i->arm7i_ram = rd32(h + 0x1D8);
         i->arm7i_size = rd32(h + 0x1DC);
     }
+}
+
+// AP fixes from nds-bootstrap, applied in memory so the SD ROM stays untouched.
+typedef struct { const char *name; const uint8_t *ips; uint32_t size; } apfix_t;
+static uint32_t ap_count, ap_staged_count;
+static const char *ap_name;
+static const apfix_t ap_chne = { "CHNE-F505", chne_apfix_bin, chne_apfix_bin_size };
+static const apfix_t ap_chnp = { "CHNP-BE36", chnp_apfix_bin, chnp_apfix_bin_size };
+
+static const apfix_t *apfix_for(const ndsinfo_t *h)
+{
+    if (!memcmp(h->gamecode, "CHNE", 4) && h->header_crc == 0xF505) return &ap_chne;
+    if (!memcmp(h->gamecode, "CHNP", 4) && h->header_crc == 0xBE36) return &ap_chnp;
+    return NULL;
+}
+
+static uint32_t be24(const uint8_t *p) { return (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2]; }
+static uint16_t be16(const uint8_t *p) { return (uint16_t)p[0] << 8 | p[1]; }
+static bool apfix_prepare(const apfix_t *fix, const ndsinfo_t *h, uint8_t *a9, uint8_t *a7)
+{
+    const uint8_t *p = fix->ips, *end = p + fix->size;
+    uint32_t count = 0, bytes = 0;
+    if (fix->size < 8 || memcmp(p, "PATCH", 5)) return false;
+    p += 5;
+    // First pass: reserve a compact page-sorted table for patches outside the staged binaries.
+    while (p + 3 <= end && memcmp(p, "EOF", 3)) {
+        uint32_t off = be24(p); p += 3;
+        if (p + 2 > end) return false;
+        uint32_t n = be16(p); p += 2;
+        bool rle = !n;
+        if (rle) {
+            if (p + 3 > end) return false;
+            n = be16(p); p += 2;
+            if (!n) return false;
+            p++;
+        } else { if (p + n > end) return false; }
+        bool staged9 = off >= h->arm9_off && off + n <= h->arm9_off + h->arm9_size;
+        bool staged7 = off >= h->arm7_off && off + n <= h->arm7_off + h->arm7_size;
+        if (!staged9 && !staged7) {
+            uint32_t left = n, at = off;
+            while (left) { uint32_t take = 512 - (at & 511); if (take > left) take = left; count++; bytes += take; at += take; left -= take; }
+        }
+        if (!rle) p += n;
+    }
+    if (p + 3 > end || count > 1024 || count * sizeof(cardaprec_t) + bytes > CARD_APFIX_N) return false;
+
+    cardaprec_t *rec = (cardaprec_t *)CARD_APFIX;
+    uint8_t *data = (uint8_t *)(CARD_APFIX + count * sizeof(cardaprec_t));
+    ap_count = 0; ap_staged_count = 0; ap_name = fix->name;
+    p = fix->ips + 5;
+    uint32_t data_at = 0;
+    while (p + 3 <= end && memcmp(p, "EOF", 3)) {
+        uint32_t off = be24(p); p += 3;
+        uint32_t n = be16(p); p += 2;
+        bool rle = !n; uint8_t value = 0; const uint8_t *src = p;
+        if (rle) { n = be16(p); p += 2; value = *p++; }
+        bool staged9 = off >= h->arm9_off && off + n <= h->arm9_off + h->arm9_size;
+        bool staged7 = off >= h->arm7_off && off + n <= h->arm7_off + h->arm7_size;
+        if (staged9 || staged7) {
+            uint8_t *dst = (staged9 ? a9 + (off - h->arm9_off) : a7 + (off - h->arm7_off));
+            if (rle) memset(dst, value, n); else memcpy(dst, src, n);
+            ap_staged_count++;
+        } else {
+            uint32_t left = n, at = off;
+            while (left) {
+                uint32_t take = 512 - (at & 511); if (take > left) take = left;
+                rec[ap_count++] = (cardaprec_t){ at, data_at, (uint16_t)take, 0 };
+                if (rle) memset(data + data_at, value, take); else memcpy(data + data_at, src + (n - left), take);
+                at += take; data_at += take; left -= take;
+            }
+        }
+        if (!rle) p += n;
+    }
+    return ap_count == count && data_at == bytes;
 }
 
 // --------------------------------------------------------- memory map --
@@ -583,6 +660,13 @@ static bool card_stage(FILE *f, const char *path, uint32_t fsize, const ndsinfo_
     if (h->arm7_size > CARD_HDR - CARD_S7) { fail(r, "card", "arm7_too_large"); return false; }
     if (n9 > CARD_ROOM || !read_at(f, h->arm9_off, a9, h->arm9_size)) { fail(r, "card", "arm9_read_failed"); return false; }
     if (!read_at(f, h->arm7_off, (void *)CARD_S7, h->arm7_size)) { fail(r, "card", "arm7_read_failed"); return false; }
+    ap_count = ap_staged_count = 0; ap_name = NULL;
+    const apfix_t *fix = apfix_for(h);
+    if (fix) {
+        if (!apfix_prepare(fix, h, a9, (uint8_t *)CARD_S7)) { fail(r, "apfix", "invalid_patch"); return false; }
+        BOOTLOG("NDS_APFIX", "name=%s code=%.4s crc=%04x staged=%lu streamed=%lu",
+                ap_name, h->gamecode, h->header_crc, (unsigned long)ap_staged_count, (unsigned long)ap_count);
+    }
     card_n9 = n9;
     if (!nds_unpack9(a9, &card_n9, room, h->arm9_ram)) { fail(r, "card", "arm9_unpack_failed"); return false; }
     ndspatch_t np = { .a9 = a9, .a7 = (uint8_t *)CARD_S7, .a9_len = card_n9, .a7_len = h->arm7_size, .a9_ram = h->arm9_ram,
@@ -596,6 +680,7 @@ static bool card_stage(FILE *f, const char *path, uint32_t fsize, const ndsinfo_
     t0 = tm_ms();
     memset(SH, 0, sizeof *SH); memset((void *)CARD_MAP, 0, 2 * CARD_BLKS); memset((void *)CARD_W9, 0, 0x8000);
     SH->sv_at = CARD_SAVE; SH->sv_mask = 0x7FFFF; SH->slots = CARD_SLOTS; SH->pad[0] = CARD_ID;
+    SH->pad[1] = ap_count;
     card_box(path, np.found);
     if (!fat_open()) { fail(r, "card", "sd_format_not_known"); return false; }
     if (nds_test_frames ? !card_test_file(r) : !card_save(path, r)) return false;

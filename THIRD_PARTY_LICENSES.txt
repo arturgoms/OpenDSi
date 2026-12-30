@@ -288,3 +288,12 @@ Optional Slot-1 activity experiment: Simple DS Slot-1 Launcher, Lorenzooone
 (copyright 2024), GPL-3.0-or-later. Source base and license:
 https://github.com/Lorenzooone/Simple-DS-Slot-1-Launcher/tree/4c0d93a6ff7bde39f27300608ef94779d931826c
 The corresponding modifications and build script are in src/tools/slot1_activity.
+
+====================================================================================================
+nds-bootstrap: Might & Magic compatibility patch data
+====================================================================================================
+Source: DS-Homebrew/nds-bootstrap, commit 7f50a23ea8892b901622112891238520ed1a7dbe
+https://github.com/DS-Homebrew/nds-bootstrap
+Files: retail/apfix/files/CHNE-F505.ips and CHNP-BE36.ips
+License: GNU General Public License version 3 (see LICENSE.txt).
+The IPS files are embedded as chne_apfix.bin and chnp_apfix.bin and applied in RAM.
