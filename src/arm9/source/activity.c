@@ -1,14 +1,20 @@
 #include <nds.h>
 #include <nds/disc_io.h>
 #include "activity.h"
+#include "save_profiles.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <time.h>
 #include <unistd.h>
+#include <errno.h>
 #include "telemetry.h"
 
+#ifdef __arm__
 #define COLD __attribute__((noinline, section(".latez")))
+#else
+#define COLD
+#endif
 static bool active;
 static uint32_t last_checkpoint;
 bool activity_track_nds;
@@ -66,6 +72,7 @@ COLD bool activity_begin(unsigned kind, const char *path, const char *title)
     r.magic = ACTIVITY_MAGIC; r.kind = kind; r.started = (uint32_t)time(NULL);
     r.id = (uint32_t)rand() ^ tm_us(); r.seconds_check = ~0u;
     snprintf(r.path, sizeof(r.path), "%s", path);
+    if(kind!=ACT_SLOT){uint8_t hash[32];if(sp_cached_identity(path,hash)){memcpy(r.reserved,"RID2",4);memcpy(r.reserved+4,hash,32);}}
     snprintf(r.title, sizeof(r.title), "%s", title ? title : "");
     last_checkpoint = 0;
     active = write_pending(&r);
@@ -95,15 +102,106 @@ COLD void activity_slot_code(const char *gamecode, const char *header, const cha
 COLD void activity_game_key(const activity_record_t *r, char *out, size_t size)
 {
     const char *code = (const char *)r->reserved + ACT_SLOT_TAG_OFFSET + 4;
-    if (r->kind == ACT_SLOT && !memcmp(r->reserved + ACT_SLOT_TAG_OFFSET, ACT_SLOT_TAG, 4) && valid_gamecode(code))
+    if (r->kind == ACT_SLOT && !memcmp(r->reserved + ACT_SLOT_TAG_OFFSET, ACT_SLOT_TAG, 4) &&
+        valid_gamecode(code))
         snprintf(out, size, "slot1:%.4s", code);
-    else snprintf(out, size, "%s", r->path);
+    else if (r->kind != ACT_SLOT && (!memcmp(r->reserved, "RID1", 4) || !memcmp(r->reserved, "RID2", 4)))
+    {
+        char hex[65];
+        sp_hex(r->reserved + 4, hex);
+        snprintf(out, size, !memcmp(r->reserved, "RID2", 4) ? "romq1:%s" : "sha256:%s", hex);
+    }
+    else
+        snprintf(out, size, "%s", r->path);
+}
+
+// Upgrade path-based and old full-hash records for the selected filename family.
+// Preserve current sampled-ID records, including records of a replaced ROM.
+COLD static bool activity_needs_identity(const activity_record_t *r, const char *path,
+                                         const sp_family_t *family)
+{
+    if (!activity_valid(r) || r->kind == ACT_SLOT || !memcmp(r->reserved, "RID2", 4))
+        return false;
+    if (!strcmp(r->path, path))
+        return true;
+    if (!family)
+        return false;
+    size_t n = strlen(family->stem);
+    if (strncasecmp(r->path, family->stem, n) || r->path[n] != '.')
+        return false;
+    sp_family_t a;
+    return sp_family(r->path, &a) && !strcasecmp(a.stem, family->stem) && !strcasecmp(a.ext, family->ext);
+}
+COLD bool activity_link_rom(const char *path, const uint8_t hash[32])
+{
+    FILE *in = sp_open_read(ACTIVITY_LOG);
+    if (!in)
+        return errno == ENOENT;
+    activity_record_t r;
+    sp_family_t family;
+    bool have_family = sp_family(path, &family);
+    bool needed = false;
+    while (fread(&r, sizeof(r), 1, in) == 1)
+    {
+        if (activity_needs_identity(&r, path, have_family ? &family : NULL))
+        {
+            needed = true;
+            break;
+        }
+        cothread_yield();
+    }
+    if (ferror(in))
+    {
+        fclose(in);
+        return false;
+    }
+    if (!needed)
+    {
+        fclose(in);
+        return true;
+    }
+    rewind(in);
+    FILE *out = fopen(ACTIVITY_LOG ".profile-tmp", "wb");
+    if (!out)
+    {
+        fclose(in);
+        return false;
+    }
+    size_t n;
+    bool ok = true;
+    while ((n = fread(&r, 1, sizeof(r), in)))
+    {
+        if (n == sizeof(r) && activity_needs_identity(&r, path, have_family ? &family : NULL))
+        {
+            memcpy(r.reserved, "RID2", 4);
+            memcpy(r.reserved + 4, hash, 32);
+        }
+        if (fwrite(&r, 1, n, out) != n)
+        {
+            ok = false;
+            break;
+        }
+        cothread_yield();
+    }
+    if (ferror(in))
+        ok = false;
+    fclose(in);
+    if (fflush(out) || fsync(fileno(out)))
+        ok = false;
+    if (fclose(out))
+        ok = false;
+    if (ok)
+        ok = sp_replace(ACTIVITY_LOG ".profile-tmp", ACTIVITY_LOG);
+    if (!ok)
+        remove(ACTIVITY_LOG ".profile-tmp");
+    return ok;
 }
 
 // Rewrite whole sectors; keep a backup and restore it if the final rename fails.
 COLD bool activity_remove_game(unsigned kind, const char *key)
 {
-    if (!key || !key[0] || active) return false;
+    if (!key || !key[0] || active)
+        return false;
     char backup[128];
     unsigned i;
     for (i = 0; i < 100; i++) {

@@ -41,6 +41,10 @@ def read_sessions(path):
                 code = reserved[96:100]
                 if all(48 <= value <= 57 or 65 <= value <= 90 for value in code):
                     key = 'slot1:' + code.decode('ascii')
+            if kind != 3 and reserved[:4] == b'RID1':
+                key = 'sha256:' + reserved[4:36].hex()
+            if kind != 3 and reserved[:4] == b'RID2':
+                key = 'romq1:' + reserved[4:36].hex()
             lines = title.splitlines()
             if len(lines) > 1:
                 title = ' '.join(lines[:-1])

@@ -11,6 +11,8 @@
 #include <sys/stat.h>
 
 #include "activity.h"
+#include "save_profiles.h"
+#include "pkvault.h"
 #include "../../common/odsi_shared.h"
 #include "../../common/openui_version.h"
 #include "crash.h"
@@ -566,8 +568,21 @@ static void run_gba_inner(const char *path, bool examine_only, uint32_t frames)
              (unsigned long)(r.fps_x10 / 10), (unsigned long)(r.fps_x10 % 10), r.reason);
 }
 
+// The existing one-shot NDS relaunch discards RAM caches. Derive the identity
+// again before staging instead of starting an untagged activity session.
+__attribute__((noinline,section(".latez"))) static bool prepare_launch_identity(const char *path)
+{
+    uint8_t hash[32];if(sp_cached_identity(path,hash))return true;
+    set_msg("Reading ROM ID. Wait.");draw_top();
+    if(!sp_identity(path,hash,NULL)||!activity_link_rom(path,hash)){
+        snprintf(message,sizeof(message),"Could not identify game or preserve activity. %s",sp_error);return false;
+    }
+    return true;
+}
 static void run_file(const char *path, bool examine_only)
 {
+    if(!examine_only && !sp_recover(ui_profile_references)){snprintf(message,sizeof(message),"Profile recovery needed. Cause: %s",sp_error);return;}
+    if(!examine_only&&(ui_run||launch_from_file)&&!prepare_launch_identity(path))return;
     if (has_ext(path, ".gba")) {
         run_gba(path, examine_only, 0);                 // 0 = play
         return;
@@ -1556,7 +1571,7 @@ int main(int argc, char **argv)
     if (!sd) setBrightness(3, 0);
     uint32_t fat_ms = tm_ms();
     tm_init(sd);
-    if (sd) activity_recover();
+    if (sd) { pkv_config_load(); if(!sp_recover(ui_profile_references)) BOOTLOG("PROFILE_RECOVERY","%s",sp_error); activity_recover(); }
     volume_load();
     if (sd && !ui_dark_now()) setBrightness(3, 16);
     tm_defer(true);                 // boot lines: one SD write per log

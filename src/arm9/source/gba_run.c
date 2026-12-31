@@ -552,6 +552,33 @@ SAVE_FN static void save_journal_replay(u8 *buf)
     close(j);
 }
 
+SAVE_FN bool gba_profile_recover(void)
+{
+    FILE *f = fopen(SAVE_JNL, "rb");
+    if (!f)
+        return true;
+    save_jhdr_t h;
+    bool ok = fread(&h, sizeof(h), 1, f) == 1;
+    fclose(f);
+    if (!ok)
+        return false;
+    if (!h.magic)
+        return true;
+    if (h.magic != SAVE_JMAGIC || !h.bytes || h.bytes > 128 * 1024)
+        return false;
+    u8 *buffer = malloc(128 * 1024);
+    if (!buffer)
+        return false;
+    save_journal_replay(buffer);
+    free(buffer);
+    f = fopen(SAVE_JNL, "rb");
+    if (!f)
+        return false;
+    ok = fread(&h, sizeof(h), 1, f) == 1 && !h.magic;
+    fclose(f);
+    return ok;
+}
+
 // Before the run, after save_load: from here on no save searches a folder.
 SAVE_FN static void save_open(run_t *r)
 {

@@ -18,11 +18,14 @@
 #include "../../updater/upd.h"
 #include "ui.h"
 #include <time.h>
+#include <unistd.h>
 #include "ui_gfx.h"
 #include "rom_icon.h"
 #include "slot1.h"
 #include "activity.h"
 #include "activity_view.h"
+#include "pkvault.h"
+#include "save_profiles.h"
 #include "net.h"
 #include "crash.h"
 #include "telemetry.h"
@@ -825,6 +828,248 @@ static void top_item(const char *folder, const char *name, int kind, bool fav, c
     draw_text(fb, &ui_font_xs, 17, cap_y(&ui_font_xs, 144, 13), filename, C_GRAY, 31);
 }
 #define LIST_NAME_Y 116
+static int slot_state = -1; // unknown, empty, present without banner, banner available
+static u16 slot_pixels[ROM_ICON_SIZE * ROM_ICON_SIZE];
+static char slot_title[ROM_TITLE_SIZE];
+static char slot_code[5];
+static activity_view_t browser_activity;
+static bool browser_activity_loaded, browser_activity_found, browser_activity_ready;
+static bool browser_activity_running, browser_activity_cancel, browser_activity_drawn;
+static uint32_t browser_activity_generation, browser_worker_generation;
+static int browser_activity_request_kind;
+static char browser_activity_path[256], browser_activity_request[256], browser_art_path[256];
+static activity_game_t browser_activity_game;
+static bool browser_art_checked, browser_art_valid;
+static u16 browser_art[ROM_ICON_SIZE * ROM_ICON_SIZE];
+static char browser_art_title[ROM_TITLE_SIZE];
+
+__attribute__((noinline, section(".latez"))) static void browser_activity_clear(void)
+{
+    browser_activity_cancel = true;
+    browser_activity_generation++;
+    while (browser_activity_running) cothread_yield();
+    if (browser_activity_loaded) activity_view_free(&browser_activity);
+    browser_activity_loaded = browser_activity_found = browser_activity_ready = false;
+    browser_activity_running = browser_activity_cancel = browser_activity_drawn = false;
+    browser_activity_path[0] = browser_activity_request[0] = browser_art_path[0] = 0;
+    browser_art_checked = browser_art_valid = false;
+    browser_art_title[0] = 0;
+}
+
+__attribute__((noinline, section(".latez"))) static bool browser_activity_load_tick(void)
+{
+    while (net_joining() && !browser_activity_cancel) cothread_yield();
+    cothread_yield();
+    return !browser_activity_cancel;
+}
+
+__attribute__((noinline, section(".latez"))) static bool browser_activity_identity_tick(void)
+{
+    while (net_joining() && !browser_activity_cancel) cothread_yield();
+    cothread_yield();
+    return !browser_activity_cancel && browser_worker_generation == browser_activity_generation;
+}
+
+__attribute__((noinline, section(".latez"))) static void browser_activity_lookup(const char *path, int kind, uint32_t generation)
+{
+    activity_game_t result;
+    memset(&result, 0, sizeof(result));
+    bool found = false;
+    if (kind == ACT_SLOT) {
+        for (size_t i = 0; i < browser_activity.count; i++) {
+            const activity_game_t *g = browser_activity.games + i;
+            if (g->kind == ACT_SLOT && !strcmp(g->key, path)) { result = *g; found = true; break; }
+        }
+    } else {
+        char current[SP_PATH];
+        if (!sp_current_rom(path, current)) snprintf(current, sizeof(current), "%s", path);
+        uint8_t hash[32]; char wanted[80] = "";
+        if (sp_identity(current, hash, browser_activity_identity_tick)) {
+            char hex[65]; sp_hex(hash, hex);
+            snprintf(wanted, sizeof(wanted), "romq1:%s", hex);
+        }
+        if (browser_activity_cancel || generation != browser_activity_generation) return;
+        unsigned expected = kind == 2 ? ACT_GBA : ACT_NDS;
+        for (size_t i = 0; i < browser_activity.count; i++) {
+            const activity_game_t *g = browser_activity.games + i;
+            bool type_match = expected == ACT_GBA ? g->kind == ACT_GBA : (g->kind == ACT_NDS || g->kind == ACT_EXTERNAL);
+            if (!type_match || !wanted[0] || strcmp(g->key, wanted)) continue;
+            if (!found) { result = *g; found = true; }
+            else {
+                result.total += g->total; result.plays += g->plays;
+                if (g->first && (!result.first || g->first < result.first)) result.first = g->first;
+                if (g->last > result.last) result.last = g->last;
+            }
+        }
+        // Older sessions may use the file path or a full-ROM SHA as their key.
+        if (!found) for (size_t i = 0; i < browser_activity.count; i++) {
+            const activity_game_t *g = browser_activity.games + i;
+            bool type_match = expected == ACT_GBA ? g->kind == ACT_GBA : (g->kind == ACT_NDS || g->kind == ACT_EXTERNAL);
+            if (!type_match || strcmp(g->path, current) || !strncmp(g->key, "romq1:", 6)) continue;
+            if (!found) { result = *g; found = true; }
+            else {
+                result.total += g->total; result.plays += g->plays;
+                if (g->first && (!result.first || g->first < result.first)) result.first = g->first;
+                if (g->last > result.last) result.last = g->last;
+            }
+        }
+    }
+    if (browser_activity_cancel || generation != browser_activity_generation) return;
+    browser_activity_game = result;
+    browser_activity_found = found;
+    snprintf(browser_activity_path, sizeof(browser_activity_path), "%s", path);
+    browser_activity_ready = true;
+    browser_activity_drawn = false;
+}
+
+__attribute__((noinline, section(".latez"))) static int browser_activity_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        uint32_t generation = browser_activity_generation;
+        browser_worker_generation = generation;
+        char path[256]; snprintf(path, sizeof(path), "%s", browser_activity_request);
+        int kind = browser_activity_request_kind;
+        if (browser_activity_cancel) break;
+        if (!browser_activity_loaded) {
+            memset(&browser_activity, 0, sizeof(browser_activity));
+            activity_view_load_tick(&browser_activity, 0, browser_activity_load_tick);
+            if (browser_activity_cancel) { activity_view_free(&browser_activity); break; }
+            browser_activity_loaded = true;
+        }
+        if (generation != browser_activity_generation) continue;
+        browser_activity_lookup(path, kind, generation);
+        if (browser_activity_cancel || generation == browser_activity_generation) break;
+    }
+    browser_activity_running = false;
+    return 0;
+}
+
+__attribute__((noinline, section(".latez"))) static void browser_activity_select(const char *path, int kind)
+{
+    if ((browser_activity_ready && !strcmp(browser_activity_path, path)) ||
+        (browser_activity_running && !strcmp(browser_activity_request, path) && browser_activity_request_kind == kind)) return;
+    snprintf(browser_activity_request, sizeof(browser_activity_request), "%s", path);
+    browser_activity_request_kind = kind;
+    browser_activity_generation++;
+    browser_activity_ready = false;
+    browser_activity_drawn = false;
+    if (browser_activity_running) return;
+    browser_activity_cancel = false;
+    browser_activity_running = true;
+    if (cothread_create(browser_activity_worker, NULL, 12288, COTHREAD_DETACHED) < 0) {
+        browser_activity_running = false;
+        browser_activity_ready = true;
+        browser_activity_found = false;
+        snprintf(browser_activity_path, sizeof(browser_activity_path), "%s", path);
+    }
+}
+
+__attribute__((noinline, section(".latez"))) static void browser_art_load(const char *path, int kind)
+{
+    if (browser_art_checked && !strcmp(browser_art_path, path)) return;
+    snprintf(browser_art_path, sizeof(browser_art_path), "%s", path);
+    browser_art_checked = true; browser_art_valid = false; browser_art_title[0] = 0;
+    if (kind == 1) browser_art_valid = rom_banner_read(path, browser_art, browser_art_title);
+}
+
+__attribute__((noinline, section(".latez"))) static void browser_activity_row(u16 *fb, int x, int width, int y, const char *label, const char *value)
+{
+    char shown[48]; snprintf(shown, sizeof(shown), "%s", value); fit(&ui_font_xs, shown, 58);
+    draw_text(fb, &ui_font_xs, x, cap_y(&ui_font_xs, y, 12), label, C_SOFT, 31);
+    draw_text(fb, &ui_font_xs, x + width - text_w(&ui_font_xs, shown), cap_y(&ui_font_xs, y, 12), shown, C_TEXT, 31);
+}
+
+__attribute__((noinline, section(".latez"))) static void browser_activity_stats(u16 *fb, const activity_game_t *g, bool ready, bool found)
+{
+    if (!ready) {
+        text_mid(fb, &ui_font_xs, 128, 115, 16, "Loading activity...", C_SOFT);
+        return;
+    }
+    if (!found) {
+        text_mid(fb, &ui_font_xs, 128, 115, 16, "No play history recorded", C_SOFT);
+        return;
+    }
+    char value[48];
+    snprintf(value, sizeof(value), "%lluh %02um", (unsigned long long)(g->total / 3600), (unsigned)(g->total / 60 % 60));
+    browser_activity_row(fb, 17, 108, 94, "Play time", value);
+    time_t t = (time_t)g->first; struct tm *tmv = gmtime(&t);
+    if (tmv) snprintf(value, sizeof(value), "%02d/%02d/%02d", tmv->tm_mon + 1, tmv->tm_mday, (tmv->tm_year + 1900) % 100); else snprintf(value, sizeof(value), "--");
+    browser_activity_row(fb, 132, 108, 94, "First", value);
+    uint64_t avg = g->plays ? g->total / g->plays : 0;
+    snprintf(value, sizeof(value), "%lluh %02um", (unsigned long long)(avg / 3600), (unsigned)(avg / 60 % 60));
+    browser_activity_row(fb, 17, 108, 112, "Average", value);
+    t = (time_t)g->last; tmv = gmtime(&t);
+    if (tmv) snprintf(value, sizeof(value), "%02d/%02d/%02d", tmv->tm_mon + 1, tmv->tm_mday, (tmv->tm_year + 1900) % 100); else snprintf(value, sizeof(value), "--");
+    browser_activity_row(fb, 132, 108, 112, "Last", value);
+    snprintf(value, sizeof(value), "%u", g->plays);
+    browser_activity_row(fb, 17, 224, 130, "Times played", value);
+}
+
+__attribute__((noinline, section(".latez"))) static void top_list_game(const char *folder, const char *name, int kind, bool fav)
+{
+    u16 *fb = top_buf;
+    memcpy(fb + TOP_H * 256, bg_top + TOP_H * 256, (168 - TOP_H) * 512);
+    top_rows(TOP_H, 168);
+    char path_text[240], path[256];
+    snprintf(path_text, sizeof(path_text), "%s", folder); fit(&ui_font_s, path_text, 232);
+    text_mid(fb, &ui_font_s, 128, 22, 14, path_text, C_GRAY);
+    snprintf(path, sizeof(path), "%s/%s", !strcmp(folder, "/") ? "" : folder, name);
+    char current[SP_PATH];
+    if (!sp_current_rom(path, current)) snprintf(current, sizeof(current), "%s", path);
+    browser_art_load(current, kind);
+    browser_activity_select(path, kind);
+    bool ready = browser_activity_ready && !strcmp(browser_activity_path, path);
+
+    card(fb, 8, 42, 240, 116, 8, false);
+    rfill(fb, 15, 50, 40, 40, 4, C_PALE, 31);
+    if (browser_art_valid) draw_rom_icon(fb, browser_art, 19, 54);
+    else draw_tint(fb, kind == 1 ? &ui_icon_nds : &ui_icon_gba, 19, 54, C_TEXT, 31);
+    if (fav) { rfill(fb, 43, 78, 17, 17, 8, C_CARD, 31); draw_img(fb, &ui_star, 46, 81, 31); }
+
+    char title[ROM_TITLE_SIZE + 4];
+    if (browser_art_title[0] && browser_art_title[0] != '\n') snprintf(title, sizeof(title), "%.127s", browser_art_title);
+    else {
+        snprintf(title, sizeof(title), "%.127s", name);
+        char *dot = strrchr(title, '.'); if (dot) *dot = 0;
+    }
+    char *publisher = strchr(title, '\n');
+    if (publisher) *publisher++ = 0;
+    fit(&ui_font_s, title, 181);
+    draw_text(fb, &ui_font_s, 62, cap_y(&ui_font_s, 49, 14), title, C_TEXT, 31);
+    char filename[132]; snprintf(filename, sizeof(filename), "%.127s", name); fit(&ui_font_xs, filename, 181);
+    draw_text(fb, &ui_font_xs, 62, cap_y(&ui_font_xs, 65, 12), filename, C_SOFT, 31);
+    if (publisher && *publisher) { fit(&ui_font_xs, publisher, 181); draw_text(fb, &ui_font_xs, 62, cap_y(&ui_font_xs, 78, 11), publisher, C_GRAY, 31); }
+    rfill(fb, 15, 91, 226, 1, 0, C_LINE, 31);
+    browser_activity_stats(fb, &browser_activity_game, ready, ready && browser_activity_found);
+    draw_status(fb, 31, true);
+    top_rows(168, 192);
+}
+
+__attribute__((noinline, section(".latez"))) static void top_slot_activity(void)
+{
+    u16 *fb = top_buf;
+    memcpy(fb + TOP_H * 256, bg_top + TOP_H * 256, (168 - TOP_H) * 512);
+    top_rows(TOP_H, 168);
+    char key[16]; snprintf(key, sizeof(key), "slot1:%s", slot_code[0] ? slot_code : "????");
+    browser_activity_select(key, ACT_SLOT);
+    bool ready = browser_activity_ready && !strcmp(browser_activity_path, key);
+    text_mid(fb, &ui_font_s, 128, 22, 14, "Slot-1", C_GRAY);
+    card(fb, 8, 42, 240, 116, 8, false);
+    rfill(fb, 15, 50, 40, 40, 4, C_PALE, 31);
+    draw_rom_icon(fb, slot_pixels, 19, 54);
+    char title[ROM_TITLE_SIZE + 4]; snprintf(title, sizeof(title), "%.127s", slot_title);
+    char *publisher = strchr(title, '\n');
+    if (publisher) *publisher++ = 0;
+    fit(&ui_font_s, title, 181);
+    draw_text(fb, &ui_font_s, 62, cap_y(&ui_font_s, 49, 14), title, C_TEXT, 31);
+    char label[40]; snprintf(label, sizeof(label), "Slot-1 / %.4s", slot_code[0] ? slot_code : "????"); fit(&ui_font_xs, label, 181);
+    draw_text(fb, &ui_font_xs, 62, cap_y(&ui_font_xs, 65, 12), label, C_SOFT, 31);
+    if (publisher && *publisher) { fit(&ui_font_xs, publisher, 181); draw_text(fb, &ui_font_xs, 62, cap_y(&ui_font_xs, 78, 11), publisher, C_GRAY, 31); }
+    rfill(fb, 15, 91, 226, 1, 0, C_LINE, 31);
+    browser_activity_stats(fb, &browser_activity_game, ready, ready && browser_activity_found);
+}
+
 static void top_list_item(const char *folder, const char *name, int kind, bool fav)     // rows 22-167
 {
     u16 *fb = top_buf;
@@ -847,6 +1092,7 @@ static void top_list_item(const char *folder, const char *name, int kind, bool f
     memcpy(fb + LIST_NAME_Y * 256, bg_top + LIST_NAME_Y * 256, 44 * 512);
     top_rows(LIST_NAME_Y, LIST_NAME_Y + 44);
     if (!name) return;
+    if (kind) { top_list_game(folder, name, kind, fav); return; }
     char a[128], b[128] = "";
     snprintf(a, sizeof(a), "%s", name);
     char *dot = strrchr(a, '.'); if (dot && kind) *dot = 0;
@@ -903,6 +1149,7 @@ void ui_close(void)                     // before a game or the text console: al
     memset(&ui_stat, 0, sizeof(ui_stat));
     upd_stop();
     pre_drop();
+    pkv_forget();
     if (ui_own) { free(sel_buf); free(home_top); }
     sel_buf = top_buf = home_top = NULL;
 }
@@ -921,21 +1168,34 @@ static void jingle(void)
 
 // ------------------------------------------------------------- home ----
 static const char *const tile_name[3] = { "NDS", "GBA", "SD CARD" };
-#define HN 8                            // four game tiles, Upload, Activity, Settings, update
+#define HN 9                            // game tiles, PKVault, Upload, Activity, Settings, update
 static bool home_new;                   // the update button is shown
-static box_t home_box(int i) { return i == 5 ? (box_t){ 217, 3, 32, 25 } : (i < 3 || i == 6) ? (box_t){ 5 + (i == 6 ? 2 : i == 2 ? 3 : i) * 62, 30, 60, 98 } : (box_t){ i == 3 ? 8 : i == 7 ? 90 : 172, 138, 76, 34 }; }
+static box_t home_box(int i) {
+    if (i == 8) return (box_t){191,80,60,48};
+    if (i == 2 && pkv_enabled) return (box_t){191,30,60,48};
+    return i == 5 ? (box_t){217,3,32,25} : (i < 3 || i == 6) ? (box_t){5+(i==6?2:i==2?3:i)*62,30,60,98} : (box_t){i==3?8:i==7?90:172,138,76,34};
+}
 static char clk[32];
-static int slot_state = -1; // unknown, empty, present without banner, banner available
-static u16 slot_pixels[ROM_ICON_SIZE * ROM_ICON_SIZE];
-static char slot_title[ROM_TITLE_SIZE];
-static char slot_code[5];
 static void upd_icon(u16 *fb, box_t b, bool sel, u16 c);
 __attribute__((noinline, section(".latez"))) static void home_item(u16 *fb, int i, bool sel)
 {
     box_t b = home_box(i);
     u16 ic = sel ? C_WHITE : pixel_accent(), tc = sel ? C_WHITE : C_TEXT;
+    if (i == 8) {
+        if (pkv_enabled) {
+            pixel_panel(fb,b.x,b.y,b.w,b.h,sel);
+            pixel_symbol(fb,9,b.x+(b.w-16)/2,b.y+6,1,ic);
+            pixel_center(fb,b.x+b.w/2,b.y+33,"PKVAULT",1,tc);
+        }
+        return;
+    }
     if (i == 5) { if (home_new) upd_icon(fb, b, sel, ic); return; }
     pixel_panel(fb, b.x, b.y, b.w, b.h, sel);
+    if (i == 2 && pkv_enabled) {
+        pixel_symbol(fb,2,b.x+(b.w-16)/2,b.y+6,1,ic);
+        pixel_center(fb,b.x+b.w/2,b.y+33,"SD CARD",1,tc);
+        return;
+    }
     if (i < 3 || i == 6) {
         if (i == 6 && slot_state == 2) draw_rom_icon(fb, slot_pixels, b.x + (b.w - 32) / 2, b.y + 20);
         else pixel_symbol(fb, i == 6 ? 7 : i, b.x + (b.w - 48) / 2, b.y + 12, 3, i == 6 && slot_state == 0 ? C_SOFT : ic);
@@ -987,22 +1247,24 @@ __attribute__((noinline, section(".latez"))) static void home_slot_refresh(void)
     bot_rows(b.y, b.y + b.h);
 }
 
+static void top_slot_activity(void);
+static void browser_activity_clear(void);
 __attribute__((noinline, section(".latez"))) static void home_slot_top(int selected)
 {
     top_home();
     if (selected == 6 && slot_state == 2) {
-        top_item("Slot-1", "Game card", 1, false, slot_pixels, slot_title);
-    }
+        top_slot_activity();
+    } else browser_activity_clear();
 }
 
-static void home_clock(void)
+__attribute__((noinline, section(".latez"))) static void home_clock(void)
 {
     pixel_rect(bot_buf, 0, 0, 256, 28, pixel_bg());
     pixel_rect(bot_buf, 8, 5, 240, 18, C_CARD);
     pixel_rect(bot_buf, 8, 22, 240, 1, pixel_line());
     clock_text(clk, sizeof(clk));
     if (home_new) home_item(bot_buf, 5, false);
-    pixel_center(bot_buf, home_new ? 110 : 128, 11, clk, 1, C_SOFT);
+    pixel_center(bot_buf,home_new?110:128,11,clk,1,C_SOFT);
     bot_rows(0, 28);
 }
 static void home_bot(int sel)
@@ -1022,7 +1284,7 @@ static void home_bot(int sel)
 static int home_touch(void)
 {
     touchPosition t; touchRead(&t);
-    for (int i = 0; i < HN; i++) { if (i == 5 && !home_new) continue; box_t b = home_box(i); if (t.px >= b.x && t.px < b.x + b.w && t.py >= b.y && t.py < b.y + b.h) return i; }
+    for (int i = 0; i < HN; i++) { if ((i == 5 && !home_new)||(i == 8 && !pkv_enabled)) continue; box_t b = home_box(i); if (t.px >= b.x && t.px < b.x + b.w && t.py >= b.y && t.py < b.y + b.h) return i; }
     return -1;
 }
 
@@ -1035,14 +1297,20 @@ __attribute__((noinline, section(".latez"))) static int home_navigate(int s, u32
         static const int right[] = { 1, 6, 0, 0, 0, 0, 2 };
         if (k & KEY_LEFT) n = left[s];
         if (k & KEY_RIGHT) n = right[s];
-        if (k & KEY_UP && home_new) n = 5;
-        if (k & KEY_DOWN) { *was = s; n = s == 0 ? 3 : s == 2 ? 4 : 7; }
+        if ((k & KEY_UP) && home_new) n=5;
+        if (k & KEY_DOWN) { *was = s; n = s == 0 ? 3 : s == 2 ? (pkv_enabled ? 8 : 4) : 7; }
+    } else if (s == 8) {
+        if (k & KEY_UP) n=2;
+        if (k & KEY_DOWN) n=4;
+        if (k & KEY_LEFT) n=6;
+        if (k & KEY_RIGHT) n=0;
     } else if (s == 5) {
-        if (k & (KEY_DOWN | KEY_LEFT)) n = 2;
+        if (k & KEY_DOWN) n=2;
+        if (k & KEY_LEFT) n=2;
     } else {
         if (k & KEY_LEFT) n = s == 4 ? 7 : 3;
         if (k & KEY_RIGHT) n = s == 3 ? 7 : 4;
-        if (k & KEY_UP) n = s == 3 ? 0 : s == 4 ? 2 : *was == 6 ? 6 : 1;
+        if (k & KEY_UP) n = s == 3 ? 0 : s == 4 ? (pkv_enabled ? 8 : 2) : *was == 6 ? 6 : 1;
     }
     return n;
 }
@@ -1051,6 +1319,8 @@ static char self_path[200];
 static int ui_update(bool test);
 static int ui_slot1(void);
 static int ui_activity(void);
+static int ui_pkvault(void);
+static int pkv_settings(void);
 static int ui_check_updates(void);
 static bool setup_needed(void);
 static void pre_begin(void);
@@ -1111,7 +1381,9 @@ int ui_home(bool intro)
     if (intro && rep_ask()) return UI_POLL;
     clock_start();                     // internet clock: background, once per boot
     upd_check(self_path);
-    if (fd.sel == 5) fd.sel = 0;
+    pkv_config_load();
+    // Catalog scanning belongs to the explicit PKVault screen, never the home boot path.
+    if (fd.sel == 5 || (fd.sel==8&&!pkv_enabled)) fd.sel = 0;
     pre_begin();
     ui_where = 1; sel_box.h = 0;
     home_bot(fd.sel);
@@ -1130,6 +1402,7 @@ int ui_home(bool intro)
         home_sel(n); sel_box = home_box(n);
         PT(7, fade_go(&fd, n, home_box));
         if (hit >= 0 || (k & KEY_A)) { while (fd.t < FADE) { vb_wait(); fade_go(&fd, n, home_box); }
+            if (n == 8) { if (ui_pkvault()==UI_POLL) return UI_POLL;fd.sel=fd.old=8;fd.t=FADE;sel_box.h=0;ui_where=1;home_bot(8);top_home();continue; }
             if (n == 7) { if (ui_activity() == UI_POLL) return UI_POLL; fd.sel = fd.old = 7; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(7); top_home(); continue; }
             if (n == 6) { if (ui_slot1() == -2) return UI_POLL; fd.sel = fd.old = 6; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(6); home_slot_top(6); continue; }
             if (n == 5) { if (ui_update(false) == -2) return UI_POLL; fd.sel = fd.old = 0; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(0); top_home(); continue; }
@@ -1146,6 +1419,10 @@ int ui_home(bool intro)
         if (s != n && (s == 6 || n == 6)) home_slot_top(n);
         if (tick % 30 == 15) { char c[32]; clock_text(c, sizeof(c)); if (strcmp(c, clk)) PT(9, home_clock()); }   // the minute changed
         top_tick();
+        if (n == 6 && browser_activity_ready && !browser_activity_drawn) {
+            browser_activity_drawn = true;
+            home_slot_top(n);
+        }
         static int still; still = keysHeld() ? 0 : still + 1;
         if (still == 90 && !upd_busy()) net_user_idle();
         if (still > 200) still = 0;
@@ -1159,44 +1436,254 @@ int ui_home(bool intro)
 #define REC_FILE ODSI_DIR "/recent.txt"
 #define LMAX 64
 static char favs[LMAX][256], recs[3][256];
+static char fav_hash[LMAX][65],rec_hash[3][65];
+static bool profile_browse_dirty;
 static int nfav = -1, nrec;
-static void lists_load(void)
+static int ask(const char *,const char *const *,int,const char *,const char *);
+__attribute__((noinline, section(".latez"))) static bool ref_line(char *line, char path[256], char hash[65])
 {
-    if (nfav >= 0) return;
-    nfav = 0; nrec = 0;
-    char l[256];
-    FILE *f = fopen(FAV_FILE, "r");
-    if (f) { while (nfav < LMAX && fgets(l, sizeof(l), f)) { l[strcspn(l, "\r\n")] = 0; if (l[0]) strcpy(favs[nfav++], l); } fclose(f); }
-    f = fopen(REC_FILE, "r");
-    if (f) { while (nrec < 3 && fgets(l, sizeof(l), f)) { l[strcspn(l, "\r\n")] = 0; if (l[0]) strcpy(recs[nrec++], l); } fclose(f); }
+    line[strcspn(line, "\r\n")] = 0;
+    hash[0] = 0;
+    const char *p = line;
+    if (strlen(line) > 65 && line[64] == '\t')
+    {
+        bool valid = true;
+        for (int i = 0; i < 64; i++)
+            valid &= isxdigit((unsigned char)line[i]) != 0;
+        if (valid)
+        {
+            memcpy(hash, line, 64);
+            hash[64] = 0;
+            p = line + 65;
+        }
+    }
+    if (!*p || strlen(p) >= 256)
+        return false;
+    strcpy(path, p);
+    return true;
 }
-static void list_save(const char *fn, char (*v)[256], int n)
+__attribute__((noinline, section(".latez"))) static void lists_load(void)
 {
-    FILE *f = fopen(fn, "w");
-    if (!f) return;
-    for (int i = 0; i < n; i++) fprintf(f, "%s\n", v[i]);
-    fclose(f);
+    if (nfav >= 0)
+        return;
+    nfav = nrec = 0;
+    char line[384];
+    FILE *f = sp_open_read(FAV_FILE);
+    if (f)
+    {
+        while (nfav < LMAX && fgets(line, sizeof(line), f))
+            if (ref_line(line, favs[nfav], fav_hash[nfav]))
+                nfav++;
+        fclose(f);
+    }
+    f = sp_open_read(REC_FILE);
+    if (f)
+    {
+        while (nrec < 3 && fgets(line, sizeof(line), f))
+            if (ref_line(line, recs[nrec], rec_hash[nrec]))
+                nrec++;
+        fclose(f);
+    }
 }
-static int fav_find(const char *p) { for (int i = 0; i < nfav; i++) if (!strcmp(favs[i], p)) return i; return -1; }
-static const char *base(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
-static int name_cmp(const void *a, const void *b) { return strcasecmp(base((const char *)a), base((const char *)b)); }
-static void fav_toggle(const char *p)
+__attribute__((noinline, section(".latez"))) static bool list_save(const char *fn, char (*v)[256], int n)
+{
+    char tmp[300];
+    snprintf(tmp, sizeof(tmp), "%s.profile-tmp", fn);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return false;
+    char (*hash)[65] = v == favs ? fav_hash : rec_hash;
+    bool ok = true;
+    for (int i = 0; i < n; i++)
+        if ((hash[i][0] ? fprintf(f, "%s\t%s\n", hash[i], v[i]) : fprintf(f, "%s\n", v[i])) < 0)
+            ok = false;
+    if (fflush(f) || fsync(fileno(f)))
+        ok = false;
+    if (fclose(f))
+        ok = false;
+    if (ok)
+        ok = sp_replace(tmp, fn);
+    if (!ok)
+        remove(tmp);
+    return ok;
+}
+static u32 profile_paint;
+__attribute__((noinline, section(".latez"))) static bool profile_hash_tick(void)
+{
+    ui_idle();
+    vb_wait();
+    keys_read();
+    if (polled || (kd & KEY_B))
+        return false;
+    if (tm_ms() - profile_paint >= 150)
+    {
+        pixel_rect(bot_buf, 12, 75, 232, 58, C_CARD);
+        char line[64];
+        snprintf(line, sizeof(line), "%lu / %lu KiB", (unsigned long)((sp_done + 1023) >> 10),
+                 (unsigned long)((sp_total + 1023) >> 10));
+        text_mid(bot_buf, &ui_font_s, 128, 82, 18, line, C_TEXT);
+        text_mid(bot_buf, &ui_font_xs, 128, 113, 12, "B: cancel", C_SOFT);
+        bot_rows(75, 133);
+        profile_paint = tm_ms();
+    }
+    return true;
+}
+__attribute__((noinline, section(".latez"))) bool ui_prepare_game(char *path, int path_n)
+{
+    if (!sp_recover(ui_profile_references))
+    {
+        const char *lines[] = {sp_error};
+        ask("Profile recovery", lines, 1, "OK", NULL);
+        return false;
+    }
+    if (access(path, F_OK))
+    {
+        char resolved[SP_PATH];
+        if (!sp_current_rom(path, resolved))
+        {
+            const char *lines[] = {"Game file is missing."};
+            ask("Open game", lines, 1, "OK", NULL);
+            return false;
+        }
+        if ((int)strlen(resolved) >= path_n)
+            return false;
+        snprintf(path, path_n, "%s", resolved);
+    }
+    uint8_t hash[32];
+    if (sp_cached_identity(path, hash))
+        return true;
+    sel_box.h = 0;
+    ui_where = 5;
+    pixel_rect(bot_buf, 0, 0, 256, 192, pixel_bg());
+    pixel_panel(bot_buf, 8, 28, 240, 116, false);
+    text_mid(bot_buf, &ui_font_s, 128, 45, 22, "Reading ROM ID...", C_TEXT);
+    text_mid(bot_buf, &ui_font_xs, 128, 113, 12, "B: cancel", C_SOFT);
+    bot_rows(0, 192);
+    profile_paint = 0;
+    bool ok = sp_identity(path, hash, profile_hash_tick);
+    if (ok && !ui_profile_references(path, path, hash))
+    {
+        snprintf(sp_error, sizeof(sp_error), "Could not preserve game references");
+        ok = false;
+    }
+    if (!ok && !polled && strcmp(sp_error, "Cancelled"))
+    {
+        const char *lines[] = {sp_error};
+        ask("Identify game", lines, 1, "OK", NULL);
+    }
+    return ok;
+}
+__attribute__((noinline, section(".latez"))) bool
+ui_profile_references(const char *old_path, const char *new_path, const unsigned char hash[32])
+{
+    lists_load();
+    char hex[65];
+    sp_hex(hash, hex);
+    bool fav = false, rec = false;
+    for (int i = 0; i < nfav; i++)
+        if (!strcmp(favs[i], old_path) || (!strcmp(favs[i], new_path) && !fav_hash[i][0]))
+        {
+            snprintf(favs[i], 256, "%s", new_path);
+            strcpy(fav_hash[i], hex);
+            fav = true;
+        }
+    for (int i = 0; i < nrec; i++)
+        if (!strcmp(recs[i], old_path) || (!strcmp(recs[i], new_path) && !rec_hash[i][0]))
+        {
+            snprintf(recs[i], 256, "%s", new_path);
+            strcpy(rec_hash[i], hex);
+            rec = true;
+        }
+    if ((fav && !list_save(FAV_FILE, favs, nfav)) || (rec && !list_save(REC_FILE, recs, nrec)))
+    {
+        nfav = -1;
+        return false;
+    }
+    if (!activity_link_rom(old_path, hash))
+        return false;
+    if (!pkv_rom_relocated(old_path, new_path))
+        return false;
+    pre_drop();
+    if(strcmp(old_path,new_path))profile_browse_dirty=true;
+    return true;
+}
+static int fav_find(const char *p)
+{
+    for (int i = 0; i < nfav; i++)
+        if (!strcmp(favs[i], p))
+            return i;
+    return -1;
+}
+static const char *base(const char *p)
+{
+    const char *s = strrchr(p, '/');
+    return s ? s + 1 : p;
+}
+static int name_cmp(const void *a, const void *b)
+{
+    return strcasecmp(base((const char *)a), base((const char *)b));
+}
+__attribute__((noinline, section(".latez"))) static void fav_sort(void)
+{
+    for (int a = 1; a < nfav; a++)
+        for (int b = a; b > 0 && name_cmp(favs[b - 1], favs[b]) > 0; b--)
+        {
+            char path[256], hash[65];
+            memcpy(path, favs[b], 256);
+            memcpy(favs[b], favs[b - 1], 256);
+            memcpy(favs[b - 1], path, 256);
+            memcpy(hash, fav_hash[b], 65);
+            memcpy(fav_hash[b], fav_hash[b - 1], 65);
+            memcpy(fav_hash[b - 1], hash, 65);
+        } // favorites: alphabetical
+}
+__attribute__((noinline, section(".latez"))) static void fav_toggle(const char *p)
 {
     lists_load();
     int i = fav_find(p);
-    if (i >= 0) { memmove(favs[i], favs[i + 1], (size_t)(nfav - i - 1) * 256); nfav--; }
-    else if (nfav < LMAX) strcpy(favs[nfav++], p);
-    qsort(favs, (size_t)nfav, 256, name_cmp);                // favorites: alphabetical
+    if (i >= 0)
+    {
+        memmove(favs[i], favs[i + 1], (size_t)(nfav - i - 1) * 256);
+        memmove(fav_hash[i], fav_hash[i + 1], (size_t)(nfav - i - 1) * 65);
+        nfav--;
+    }
+    else if (nfav < LMAX)
+    {
+        char path[256];
+        snprintf(path, sizeof(path), "%s", p);
+        if (!ui_prepare_game(path, sizeof(path)))
+            return;
+        uint8_t h[32];
+        strcpy(favs[nfav], path);
+        if (sp_cached_identity(path, h))
+            sp_hex(h, fav_hash[nfav]);
+        else
+            fav_hash[nfav][0] = 0;
+        nfav++;
+    }
+    fav_sort();
     list_save(FAV_FILE, favs, nfav);
 }
-void ui_note_played(const char *path)
+__attribute__((noinline, section(".latez"))) void ui_note_played(const char *path)
 {
     lists_load();
-    static char n[3][256];
+    static char n[3][256], h[3][65];
+    uint8_t digest[32];
+    char key[65] = "";
+    if (sp_cached_identity(path, digest))
+        sp_hex(digest, key);
     int j = 0;
-    snprintf(n[j++], 256, "%s", path);
-    for (int i = 0; i < nrec && j < 3; i++) if (strcmp(recs[i], path)) strcpy(n[j++], recs[i]);
-    memcpy(recs, n, sizeof(n)); nrec = j;
+    snprintf(n[j], 256, "%s", path);
+    strcpy(h[j++], key);
+    for (int i = 0; i < nrec && j < 3; i++)
+        if (strcmp(recs[i], path) && (!key[0] || strcmp(rec_hash[i], key)))
+        {
+            strcpy(n[j], recs[i]);
+            strcpy(h[j++], rec_hash[i]);
+        }
+    memcpy(recs, n, sizeof(n));
+    memcpy(rec_hash, h, sizeof(h));
+    nrec = j;
     list_save(REC_FILE, recs, nrec);
 }
 
@@ -1417,6 +1904,14 @@ static void grid_cell(u16 *fb, int i, bool sel)
         text_mid(fb, &ui_font_xs, b.x + b.w / 2, b.y + 9, 30, label, sel ? C_SEL_INK : C_TEXT);
     }
     if (fav_find(path) >= 0) draw_img(fb, &ui_star_s, b.x + b.w - 12, b.y + 3, 31);
+    int sync=folder?-1:pkv_state(path);
+    if(sync>=0){
+        u16 color=sync==PKV_SYNCED?RGB(6,23,10):sync==PKV_UNKNOWN?C_GRAY:RGB(27,16,3);
+        int x=b.x+4,y=b.y+b.h-18;rfill(fb,x,y,12,12,0,color,31);
+        if(sync==PKV_SYNCED){pixel_rect(fb,x+2,y+5,2,3,C_WHITE);pixel_rect(fb,x+4,y+7,2,2,C_WHITE);pixel_rect(fb,x+6,y+5,2,2,C_WHITE);pixel_rect(fb,x+8,y+3,2,2,C_WHITE);}
+        else draw_char_c(fb,&ui_font_xs,x,y,12,12,sync==PKV_UNKNOWN?'?':sync==PKV_LOCAL_ONLY?'L':sync==PKV_CLOUD_ONLY?'C':sync==PKV_EMPTY?'-':'!',C_WHITE,31);
+    }
+
 }
 
 static void grid_page(int part)
@@ -1459,6 +1954,11 @@ static void list_row(u16 *fb, int i, bool sel)
     snprintf(s, sizeof(s), "%s", nm);
     char *dot = strrchr(s, '.'); if (dot && k) *dot = 0;
     int right = ROW_X + ROW_W - 6;
+    if(pkv_enabled&&!isd){
+        char path[256];if(bro_star)snprintf(path,sizeof(path),"%s",star_path(i));else ent_path(path,i);
+        int sync=pkv_state(path);
+        if(sync>=0){right-=13;u16 col=sync==PKV_SYNCED?RGB(6,23,10):sync==PKV_UNKNOWN?C_GRAY:RGB(27,16,3);rfill(fb,right,y+4,12,12,0,col,31);draw_char_c(fb,&ui_font_xs,right,y+4,12,12,sync==PKV_SYNCED?'=':sync==PKV_UNKNOWN?'?':'!',C_WHITE,31);right-=4;}
+    }
     if (fav) { right -= 13; draw_img(fb, &ui_star, right, y + 4, 31); right -= 4; }
     if (rec) { right -= text_w(&ui_font_xs, "recent"); draw_text(fb, &ui_font_xs, right, cap_y(&ui_font_xs, y, ROW_H), "recent", sel ? C_WHITE : C_CYAN, 31); right -= 6; }
     fit(&ui_font_s, s, right - (ROW_X + 43));
@@ -1546,6 +2046,7 @@ __attribute__((noinline, section(".latez"))) static int recent_remove(int index)
     int answer = ask("Recent games", lines, 3, "Cancel", "Remove");
     if (answer == 1) {
         memmove(recs[index], recs[index + 1], (size_t)(nrec - index - 1) * sizeof(recs[0]));
+        memmove(rec_hash[index],rec_hash[index+1],(size_t)(nrec-index-1)*sizeof(rec_hash[0]));
         nrec--; memset(recs[nrec], 0, sizeof(recs[0]));
         list_save(REC_FILE, recs, nrec);
     }
@@ -1558,7 +2059,10 @@ int ui_browse(int what, char *out, int out_n)
     static char root[256];
     ui_video();
     lists_load();
+    // Sync badges use the last PKVault snapshot. Never read save bodies here;
+    // PKVault updates them in its own background/local-profile checks.
     polled = false;
+    if(profile_browse_dirty){if(what==last_what&&bdir[0])dir_read();profile_browse_dirty=false;}
     if (what != last_what || !bdir[0]) {
         const char *d = what == UI_NDS ? "/roms/nds" : what == UI_GBA ? "/roms/gba" : "/";
         struct stat st;
@@ -1576,6 +2080,7 @@ int ui_browse(int what, char *out, int out_n)
     bool all = true, redraw_top = true, redraw_tabs = true, fresh = false; int part = 0;
     ti_look = -1; recent_tab_hint = tab == 0; top_status(true);
     for (;;) {
+        if (browser_activity_ready && !browser_activity_drawn) { redraw_top = true; browser_activity_drawn = true; }
         bro_star = tab < 2 ? tab + 1 : 0; bro_cnt = bro_star ? star_n() : nent;
         if (cur >= bro_cnt) cur = bro_cnt ? bro_cnt - 1 : 0;
         if (ui_grid) top = cur / GRID_COUNT * GRID_COUNT;
@@ -1618,7 +2123,8 @@ int ui_browse(int what, char *out, int out_n)
             char parent[256];
             if (star && cnt) path_parent(parent, sizeof(parent), p);
             const char *folder = star ? (cnt ? parent : (bro_star == 1 ? "Recent" : "Favorites")) : bdir;
-            if (ui_grid) { PT(3, top_item(folder, nm, k, fav, cnt ? grid_icon(cur) : NULL, cnt ? grid_title(cur) : NULL)); }
+            if (ui_grid && cnt && k) { PT(3, top_list_game(folder, nm, k, fav)); }
+            else if (ui_grid) { PT(3, top_item(folder, nm, k, fav, cnt ? grid_icon(cur) : NULL, cnt ? grid_title(cur) : NULL)); }
             else { PT(3, top_list_item(folder, nm, k, fav)); }
             redraw_top = false;
         } else {
@@ -1629,7 +2135,7 @@ int ui_browse(int what, char *out, int out_n)
         ui_idle();
         vb_wait();
         keys_read();
-        if (polled) return UI_POLL;
+        if (polled) { browser_activity_clear(); return UI_POLL; }
         u32 k = kr, d = kd;
         int ocur = cur, otab = tab;
         bool jump = false;
@@ -1672,32 +2178,34 @@ int ui_browse(int what, char *out, int out_n)
                 cur = top = 0; tab = ntab > 2 ? 2 : 0;
                 all = redraw_top = redraw_tabs = true; continue;
             }
+            if(!ui_prepare_game(p,sizeof(p))){if(polled){browser_activity_clear();return UI_POLL;}sel_box.h=0;ui_where=2;all=redraw_top=redraw_tabs=true;continue;}
             snprintf(out, (size_t)out_n, "%s", p);
+            browser_activity_clear();
             return UI_RUN;
         }
         if ((d & KEY_X) && cnt && (star || !ent_isdir[cur])) {
             char p[256];
             if (star) snprintf(p, sizeof(p), "%s", star_path(cur)); else ent_path(p, cur);
-            fav_toggle(p); all = redraw_top = true;
+            fav_toggle(p); sel_box.h=0;ui_where=2;all = redraw_top = redraw_tabs = true;
         }
         if ((d & KEY_Y) && cnt && (star || !ent_isdir[cur])) {
             if (bro_star == 1) {
-                if (recent_remove(cur) == -2) return UI_POLL;
+                if (recent_remove(cur) == -2) { browser_activity_clear(); return UI_POLL; }
                 sel_box.h = 0; ui_where = 2;
-            } else if ((tab = game_delete(cur)) < 0) return UI_POLL;
+            } else if ((tab = game_delete(cur)) < 0) { browser_activity_clear(); return UI_POLL; }
             all = redraw_top = redraw_tabs = true;                                  // part is 0 or 1: "all" starts again
             continue;
         }
         if (d & KEY_B) {
-            if (!strcmp(bdir, root)) return UI_BACK;
+            if (!strcmp(bdir, root)) { browser_activity_clear(); return UI_BACK; }
             char *s = strrchr(bdir, '/');
             if (s == bdir) bdir[1] = 0; else *s = 0;
             dir_read(); cur = top = 0; tab = ntab > 2 ? 2 : 0;
             all = redraw_top = redraw_tabs = true;
             continue;
         }
-        if (d & KEY_SELECT) return UI_BACK;
-        if (d & KEY_START) return UI_SETTINGS;
+        if (d & KEY_SELECT) { browser_activity_clear(); return UI_BACK; }
+        if (d & KEY_START) { browser_activity_clear(); return UI_SETTINGS; }
         if (cur != ocur || tab != otab) redraw_top = true;
         if (tab != otab) { redraw_tabs = true; if (tab < 2 || otab < 2) all = true; recent_tab_hint = tab == 0; top_status(true); }
     }
@@ -1711,3 +2219,4 @@ int ui_browse(int what, char *out, int out_n)
 #include "ui_update.h"
 
 #include "ui_activity.h"
+#include "ui_pkvault.h"

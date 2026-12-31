@@ -61,7 +61,8 @@ ACT_UI_FN static act_art_t *act_art(act_art_cache_t *cache, const activity_game_
         }
         snprintf(title, sizeof(title), "%s", g->title);
     } else if (g->kind == ACT_NDS || g->kind == ACT_EXTERNAL) {
-        a->valid = rom_banner_read(g->path, a->pixels, title);
+        char current[SP_PATH];
+        a->valid = sp_current_rom(g->path,current) && rom_banner_read(current, a->pixels, title);
     }
     if (title[0]) {
         char *last = strrchr(title, '\n');
@@ -354,7 +355,7 @@ ACT_UI_FN static int ui_activity(void)
                 int choice = ask("Remove activity?", lines, 3, "Cancel", "Remove");
                 if (choice == -2) { result = UI_POLL; break; }
                 if (choice == 1) {
-                    if (activity_remove_game(g->kind, g->path)) {
+                    if (activity_remove_game(g->kind, g->key)) {
                         activity_view_load(&library, 0); activity_view_sort(&library, order);
                         daily_loaded = false;
                         cursor = scroll = 0;

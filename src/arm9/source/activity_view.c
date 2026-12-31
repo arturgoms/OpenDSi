@@ -23,7 +23,12 @@ COLD static activity_game_t *find_game(activity_view_t *view, const activity_rec
     activity_game_key(r, key, sizeof(key));
     for (size_t i = 0; i < view->count; i++) {
         activity_game_t *g = view->games + i;
-        if (g->kind == r->kind && !strcmp(g->path, key)) return g;
+        if (g->kind == r->kind && !strcmp(g->key, key)) {
+            uint64_t end = (uint64_t)r->started + r->seconds;
+            if (r->kind != ACT_SLOT && end >= g->last)
+                snprintf(g->path, sizeof(g->path), "%s", r->path);
+            return g;
+        }
     }
     if (view->count == view->capacity) {
         size_t cap = view->capacity ? view->capacity * 2 : 16;
@@ -36,7 +41,8 @@ COLD static activity_game_t *find_game(activity_view_t *view, const activity_rec
     activity_game_t *g = view->games + view->count++;
     memset(g, 0, sizeof(*g));
     g->kind = r->kind;
-    snprintf(g->path, sizeof(g->path), "%s", key);
+    snprintf(g->key,sizeof(g->key),"%s",key);
+    snprintf(g->path, sizeof(g->path), "%s", r->kind==ACT_SLOT?key:r->path);
     snprintf(g->title, sizeof(g->title), "%s", r->title);
     g->first = r->started;
     return g;
@@ -68,7 +74,7 @@ COLD static bool add_day(played_day_t **days, size_t *count, size_t *capacity, u
     return true;
 }
 
-COLD void activity_view_load(activity_view_t *view, uint32_t day)
+COLD void activity_view_load_tick(activity_view_t *view, uint32_t day, bool (*tick)(void))
 {
     activity_view_free(view);
     FILE *f = fopen(ACTIVITY_LOG, "rb");
@@ -78,7 +84,12 @@ COLD void activity_view_load(activity_view_t *view, uint32_t day)
     played_day_t *days = NULL;
     size_t day_count = 0, day_capacity = 0;
     uint32_t first_day = day >= (ACT_GRAPH_DAYS - 1) * ACT_DAY_SECONDS ? day - (ACT_GRAPH_DAYS - 1) * ACT_DAY_SECONDS : 0;
+    unsigned tick_records = 0;
     while (fread(&r, sizeof(r), 1, f) == 1) {
+        if (tick && ++tick_records >= 32) {
+            tick_records = 0;
+            if (!tick()) { view->partial = true; break; }
+        }
         if (!activity_valid(&r) || r.state == ACT_PENDING) continue;
         if (have_previous && previous.id == r.id && previous.started == r.started && !strcmp(previous.path, r.path)) continue;
         previous = r;
@@ -113,6 +124,7 @@ COLD void activity_view_load(activity_view_t *view, uint32_t day)
             snprintf(g->title, sizeof(g->title), "%s", r.title);
         if (last > g->last) g->last = last;
     }
+    if (tick && tick_records && !view->partial && !tick()) view->partial = true;
     fclose(f);
     uint32_t streak = 0;
     for (size_t i = 0; i < day_count; i++) {
@@ -124,6 +136,11 @@ COLD void activity_view_load(activity_view_t *view, uint32_t day)
         }
     }
     free(days);
+}
+
+COLD void activity_view_load(activity_view_t *view, uint32_t day)
+{
+    activity_view_load_tick(view, day, NULL);
 }
 
 static int current_order;

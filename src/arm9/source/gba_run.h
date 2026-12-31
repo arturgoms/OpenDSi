@@ -47,3 +47,6 @@ extern uint32_t gba_iprof_lo, gba_iprof_hi;   // DEV: interpreted-pc histogram w
 extern const char *gba_shot_frames;  // DEV: screenshot frames ",600,1200,"
 
 #endif
+
+// Replay a pending GBA save before reading/activating profiles. Never discard it.
+bool gba_profile_recover(void);

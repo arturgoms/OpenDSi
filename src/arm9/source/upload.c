@@ -34,6 +34,10 @@
 #include <arpa/inet.h>
 #include "upload.h"
 #ifdef ARM9
+#include "save_profiles.h"
+#include "pkvault.h"
+#endif
+#ifdef ARM9
 #include <nds.h>
 #include "crash.h"
 #include "telemetry.h"
@@ -151,6 +155,7 @@ static void journal_fix(const char *path, const char *to)
     close(f);
 }
 
+void up_save_changed(const char *path) { journal_fix(path, NULL); }
 static const char *type_of(const char *n)                                          // ".gba", ".nds", ".sav" or NULL
 {
     static const char *const x[3] = { ".gba", ".nds", ".sav" };
@@ -270,11 +275,54 @@ static void do_delete(conn_t *c, const char *q)
     if (r) { up.changed |= r == 2; fail(c, "card"); return; }
     done(c);
 }
+COLD static bool profile_rename_blocked(const char *p)
+{
+#ifdef ARM9
+    if (!access("/OpenDSi/profile-switch.pending", F_OK))
+        return true;
+    if (!pkv_enabled)
+        return false; // No profile-family scans for ordinary uploads while disabled.
+    char rom[SP_PATH];
+    const char *ext = type_of(p);
+    if (!ext || strlen(p) >= sizeof(rom))
+        return false;
+    snprintf(rom, sizeof(rom), "%s", p);
+    if (!strcasecmp(ext, ".sav"))
+    {
+        bool found = false;
+        const char *types[] = {".nds", ".gba"};
+        for (int i = 0; i < 2 && !found; i++)
+        {
+            char candidate[SP_PATH];
+            snprintf(candidate, sizeof(candidate), "%s", p);
+            strcpy(candidate + strlen(candidate) - 4, types[i]);
+            found = sp_current_rom(candidate, rom);
+        }
+        if (!found)
+            return false;
+    }
+    sp_save_t *files = NULL;
+    int count;
+    sp_family_t family;
+    if (!sp_family(rom, &family) || !sp_list(rom, &files, &count))
+        return true;
+    bool managed = family.active > 1;
+    for (int i = 0; i < count; i++)
+        if (files[i].id > 1 || files[i].legacy)
+            managed = true;
+    free(files);
+    return managed;
+#else
+    (void)p;
+    return false;
+#endif
+}
 static void do_rename(conn_t *c, const char *q)
 {
     char p[LONGP], s[LONGP], to[200], np[LONGP], ns[LONGP];
     if (!path_ok(q, false, p) || !arg_get(q, "to", to, sizeof(to)) || !name_ok(to) || strcasecmp(to + strlen(to) - 4, type_of(p))) { fail(c, "name"); return; }
     if (!is_file(p)) { fail(c, "gone"); return; }
+    if(profile_rename_blocked(p)){fail(c,"profiles");return;}
     int dir = (int)(strrchr(p, '/') - p) + 1;
     if (snprintf(np, sizeof(np), "%.*s%s", dir, p, to) >= (int)sizeof(np)) { fail(c, "name"); return; }
     bool same = !strcasecmp(p, np), save = save_of(p, s) && is_file(s);                // same: only other capital letters
@@ -282,6 +330,9 @@ static void do_rename(conn_t *c, const char *q)
     if (!same && (there(np) || (save && there(ns)))) { fail(c, "exists"); return; }
     if (rename(p, np)) { fail(c, "card"); return; }
     if (save && rename(s, ns)) { rename(np, p); fail(c, "card"); return; }            // both or none
+#ifdef ARM9
+    sp_forget_identity(p);sp_forget_identity(np);
+#endif
     if (save || !strcasecmp(p + strlen(p) - 4, ".sav")) journal_fix(save ? s : p, save ? ns : np);
     up_moved(p + sizeof(UP_ROOT) - 1, np + sizeof(UP_ROOT) - 1);
     BOOTLOG("UPLOAD", "renamed save=%d", save);
@@ -338,6 +389,7 @@ static void do_file(conn_t *c, const char *q, int hn, uint64_t size, bool cont) 
     if (!arg_get(q, "name", name, sizeof(name))) { fail(c, "name"); return; }
     const char *bad = place(name, path, &old);
     if (!bad && (size >= 0xFFFFFFFFull || size + SPARE > card_free())) bad = "space";
+    if (!bad&&old&&strcasecmp(type_of(path)?type_of(path):"", ".sav")&&profile_rename_blocked(path))bad="profiles";
     if (bad) { fail(c, bad); return; }
     unsigned char *buf = memalign(32, BLK);
     int f = buf ? open(UP_TMP, O_WRONLY | O_CREAT | O_TRUNC, 0666) : -1;
@@ -375,6 +427,9 @@ static void do_file(conn_t *c, const char *q, int hn, uint64_t size, bool cont) 
         if (up_tick) up_tick();                                                     // the screen shows the end of the work: the next step can take some seconds
         if (old) remove(path);
         if (rename(UP_TMP, path)) why = "card";
+#ifdef ARM9
+        sp_forget_identity(path);
+#endif
     }
     if (why) remove(UP_TMP);
     up.busy = false;

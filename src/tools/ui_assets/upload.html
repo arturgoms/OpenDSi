@@ -73,7 +73,7 @@ input::placeholder{color:var(--soft);opacity:1}input:focus-visible,.row:focus-vi
 'use strict'
 const $=i=>document.getElementById(i),list=$('list'),items=[]
 let busy=false,down=false
-const ERR={type:'OpenDSi plays .gba and .nds files. This file is a different type.',zip:'Unpack this file first, then add the game inside.',name:'The DSi cannot store this file name. Rename the file.',game:'Add the game with the same name first.',space:'There is not enough free space on the SD card.',card:'The SD card did not accept the file.',stopped:'Stopped on the DSi.',damaged:'The copy had an error.',empty:'This file is empty.',gone:'This file is not on the SD card any more.',exists:'There is already a file with this name.'}
+const ERR={profiles:'This ROM has save profiles. Use PKVault to switch profiles; rename the whole family together on your computer.',type:'OpenDSi plays .gba and .nds files. This file is a different type.',zip:'Unpack this file first, then add the game inside.',name:'The DSi cannot store this file name. Rename the file.',game:'Add the game with the same name first.',space:'There is not enough free space on the SD card.',card:'The SD card did not accept the file.',stopped:'Stopped on the DSi.',damaged:'The copy had an error.',empty:'This file is empty.',gone:'This file is not on the SD card any more.',exists:'There is already a file with this name.'}
 const mb=n=>n>=1073741824?(n/1073741824).toFixed(1)+' GB':n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(n<104857600?1:0)+' MB'
 const left=s=>s<60?'less than a minute left':s<90?'1 minute left':Math.round(s/60)+' minutes left'
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e}

@@ -15,13 +15,13 @@ void up_moved(const char *from, const char *to)                         // favor
     lists_load();
     int i = fav_find(from), j = 0;
     if (i >= 0) {
-        if (to) snprintf(favs[i], 256, "%s", to); else { memmove(favs[i], favs[i + 1], (size_t)(nfav - i - 1) * 256); nfav--; }
-        qsort(favs, (size_t)nfav, 256, name_cmp);
+        if (to) snprintf(favs[i], 256, "%s", to); else { memmove(favs[i], favs[i + 1], (size_t)(nfav - i - 1) * 256);memmove(fav_hash[i],fav_hash[i+1],(size_t)(nfav-i-1)*65); nfav--; }
+        fav_sort();
         list_save(FAV_FILE, favs, nfav);
     }
     while (j < nrec && strcmp(recs[j], from)) j++;
     if (j == nrec) return;
-    if (to) snprintf(recs[j], 256, "%s", to); else { memmove(recs[j], recs[j + 1], (size_t)(nrec - j - 1) * 256); nrec--; }
+    if (to) snprintf(recs[j], 256, "%s", to); else { memmove(recs[j], recs[j + 1], (size_t)(nrec - j - 1) * 256);memmove(rec_hash[j],rec_hash[j+1],(size_t)(nrec-j-1)*65); nrec--; }
     list_save(REC_FILE, recs, nrec);
 }
 #define COLD __attribute__((noinline, section(".latez")))

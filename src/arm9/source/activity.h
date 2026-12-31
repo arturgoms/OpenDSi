@@ -5,7 +5,9 @@
 #ifndef ACTIVITY_LOG
 #define ACTIVITY_LOG "/OpenDSi/activity.v1"
 #endif
+#ifndef ACTIVITY_PENDING
 #define ACTIVITY_PENDING "/OpenDSi/activity.pending"
+#endif
 extern bool activity_track_nds;
 // Pending record survives a power cycle. The card engine updates its sector.
 bool activity_begin(unsigned kind, const char *path, const char *title);
@@ -13,6 +15,7 @@ bool activity_begin_slot(const char *self_path, const char code[5], const char *
 // Canonical identity: DSPI and WRFU firmware share DSPI, original carts use game code.
 void activity_slot_code(const char *gamecode, const char *header, const char *banner, char code[5]);
 void activity_game_key(const activity_record_t *record, char *out, size_t size);
+bool activity_link_rom(const char *path,const uint8_t hash[32]);
 bool activity_remove_game(unsigned kind, const char *key);
 bool activity_slot_icon_stage(const uint16_t pixels[1024]);
 bool activity_slot_icon_read(const char *key, uint16_t pixels[1024]);

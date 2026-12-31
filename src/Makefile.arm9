@@ -18,7 +18,7 @@ COMPDB		?= 0
 # -----------------
 
 SOURCEDIRS	?= arm9/source gbacore
-INCLUDEDIRS	?=
+INCLUDEDIRS	?= ../third_party/bearssl/inc
 GFXDIRS		?=
 BINDIRS		?= arm9/source/apfix
 AUDIODIRS	?=

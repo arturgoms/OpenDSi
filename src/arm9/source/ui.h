@@ -13,6 +13,8 @@ int ui_home(bool intro);
 int ui_browse(int what, char *out, int out_n);
 // A game started: the recent list (3).
 void ui_note_played(const char *path);
+bool ui_profile_references(const char *old_path,const char *new_path,const unsigned char hash[32]);
+bool ui_prepare_game(char *path,int path_n);
 
 typedef struct { const char *label; int *val; int min, max, step; const char *suffix; void (*apply)(int v); } ui_setting_t;
 // Upload mode: a web page on the DSi that puts games on the card. test_s: a test, back after so many seconds (0: the button).
