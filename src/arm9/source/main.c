@@ -552,7 +552,7 @@ static void run_gba_inner(const char *path, bool examine_only, uint32_t frames)
         if (play_wifi_off) net_pause();
         if (ui_run) activity_begin(ACT_GBA, path, NULL);
         ok = gba_fits(g.size, &r) && gba_play(path, st, play_frames, &r);
-        if (ui_run) { if (r.frames) activity_finish((r.real_ms + 500) / 1000); else activity_cancel(); }   // T277
+        if (ui_run) { if (r.play_frames) activity_finish((r.play_frames + 30) / 60); else activity_cancel(); }   // interactive frames exclude DSi sleep
         // The save and the logs are on the SD now (run_common: save_flush,
         // tm_defer). With the radio off during the game, restart instead of the
         // radio rejoin (the ARM7 stops seen 2026-11-30 came in that rejoin).

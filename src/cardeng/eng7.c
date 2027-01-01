@@ -182,15 +182,23 @@ void spi_cb(uint8_t *rec, uint32_t k)
 // Interrupts are off. 1: work left, call again; 0: nothing to do.
 static uint32_t steps;
 static uint32_t activity_last;
+static uint32_t activity_frames;
 static cardext_t activity_extent;
+static void vbl7_tick(void)
+{
+    SH->vbl7++;
+    // KEYXY bit 7 is the hardware lid-closed flag. Keep normal engine timing
+    // intact, but only count activity frames while the player can see/play.
+    if (SH->activity_sector && !(R16(0x04000136) & 0x80)) activity_frames++;
+}
 static void activity_job(uint32_t state)
 {
     activity_record_t *r = (activity_record_t *)CARD_ACTIVITY;
     if (!SH->activity_sector || r->magic != ACTIVITY_MAGIC) return;
-    r->seconds = SH->vbl7 / 60;
+    r->seconds = activity_frames / 60;
     r->seconds_check = ~r->seconds;
     r->state = state;
-    activity_last = SH->vbl7;
+    activity_last = activity_frames;
     activity_extent = (cardext_t){0, SH->activity_sector, 1};
     job(&activity_extent, 1, 0, 1, (uint8_t *)r, 1);
 }
@@ -240,7 +248,7 @@ int step(void)
         SH->sv_flush++;
         return 1;
     }
-    if (SH->activity_sector && (activity_last ? SH->vbl7 - activity_last >= 3600 : SH->vbl7 >= 60) && !leaving) {
+    if (SH->activity_sector && (activity_last ? activity_frames - activity_last >= 3600 : activity_frames >= 60) && !leaving) {
         activity_job(ACT_CHECKPOINT); return 1;
     }
     return 0;
@@ -345,7 +353,7 @@ __attribute__((used)) void full_tick(void)
     step();
     if (SH->vbl9 != k9 || R16(0x04000136) & 0x80) { k9 = SH->vbl9; n = h = 0; }
     if (v < l) {
-        SH->vbl7++;
+        vbl7_tick();
         h = R16(0x04000130) & 0x30C ? 0 : h + 1;
         if (BOX->mark9 == BOX_MAGIC) { out = 1; box(BOX_ARM9, BOX->bios[3]); leave(); }
         if (++n == 600) box(BOX_STILL, SH->p0[2]);
@@ -364,7 +372,7 @@ void irq_tick(const uint32_t *bios)
         for (uint32_t i = 0; i < 16; i++) on |= R32(0x04000400 + i * 16) >> 31 << i;
         q[0] = bios[5]; q[1] = SH->cur << 16 | R16(0x04000006); q[2] = on << 16 | R16(0x04000500); q[3] = steps;
     }
-    SH->vbl7++; pc7 = bios[5];
+    vbl7_tick(); pc7 = bios[5];
     static uint32_t v9, still;                                         // T253: does the ARM9 still take its picture interrupts? (not with the lid closed)
     if (BOX->mark9 == BOX_MAGIC) { out = 1; box(BOX_ARM9, BOX->bios[3]); leave(); }
     if (BOX->mark9 == BOX_WHITE) box(BOX_BLANK, SH->p0[2]);            // (one time: box() looks at the state)
@@ -379,7 +387,7 @@ void irq_tick(const uint32_t *bios)
             v = R16(0x04000006);
             if (v < l) {
                 h = R16(0x04000130) & 0x30C ? 0 : h + 1;
-                SH->vbl7++;
+                vbl7_tick();
                 if (++still == 600) box(BOX_STILL, SH->p0[2]);
                 if (h >= 60 || BOX->mark9 == BOX_MAGIC || (SH->test && still >= SH->test)) { out = 1; if (BOX->mark9 == BOX_MAGIC) box(BOX_ARM9, BOX->bios[3]); else if (still >= 120) box(BOX_STILL, SH->p0[2]); leave(); }
             }

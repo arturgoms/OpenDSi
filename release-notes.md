@@ -1,18 +1,15 @@
-## OpenDSi OpenUI 0.5.8.27
+## OpenDSi OpenUI 0.5.8.28
 
-### Activity Log
-- Shows playtime, last played, first played, and play count for the selected game in the library.
-- Loads activity details in the background to keep game navigation responsive.
-- Shows the same activity card for Slot-1 on the home screen.
+### Fixes
+- Corrects the SD tile focus when PKVault integration is disabled, including redraws after moving between home tiles.
+- Excludes lid-closed sleep from Activity Log playtime for GBA and Slot-1 games.
 
-### PKVault
-- Adds save profiles so multiple compatible saves can be managed for a ROM.
-- Adds local and remote save refresh, download, upload, activation, and local deletion flows.
-- Keeps PKVault checks behind the integration setting.
-- Adds Slot-1 save backup and upload support; this release does not write saves to the cartridge.
+### Included features
+- PKVault save profiles, refresh, upload, download, activation, and local deletion.
+- Activity Log details on selected games and Slot-1, loaded in the background.
 
 ### Downloads
 - `OpenDSi.nds`: install manually from the SD card.
-- `OpenDSi.upd`: signed update file for the OpenDSi updater.
+- `OpenDSi.upd`: signed updater file.
 - `OpenDSi.zip`: complete OpenDSi package.
 - `slot1-activity.nds`: Slot-1 activity helper.

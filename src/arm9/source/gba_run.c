@@ -47,11 +47,11 @@ typedef struct {
     u16 *screen;
     bool user_stop;
     bool play;                  // interactive (gba_play)
+    u32 play_frames;            // emulated frames while the player is active
     char save_path[260];
     u32 refill_ok;              // T134: frames that may run without the VBlank wait
     int sav_fd, jnl_fd;         // T133: open for the whole run (-1: not)
     u32 save_bytes, save_crc, save_quiet, save_wait; // save_wait: quiet frames before a write (60; 600 after a failed write)
-    u32 play_t0;                // real ms at frame 0
     u32 pf_next, pf_p, pf_off, pf_hits, pf_chunks, pf_pages, rom_bytes;   // T151 (rom_ahead)
     int pf_s, pf_hand;
     u32 last_vbl, waits, late, refill;  // frame lock: DS VBlank of the last frame, frames that waited / were late
@@ -1038,6 +1038,7 @@ static void on_frame_body(void *ctx, u32 frame)
 {
     run_t *r = ctx;
     gba_t *g = r->g;
+    if (r->play) r->play_frames++;
     u8 ph_in = g->phase;
     g->phase = GBA_PH_FRAME;
     crash_main_beat++;
@@ -1140,7 +1141,7 @@ static void on_frame_body(void *ctx, u32 frame)
     }
 #endif
     if (frame % 60 == 0) {
-        if (r->play) activity_checkpoint((tm_ms() - r->play_t0) / 1000);
+        if (r->play) activity_checkpoint(r->play_frames / 60);
         if (__builtin_expect(frame == gba_measure_from, 0)) measure_restart(r);   // after the warm-up: time from here
         u32 ms = frame60(r, frame);                      // T353
         if (__builtin_expect(ms == 0xFFFFFFFFu, 0)) __asm__ volatile(".space 36");   // (keeps the size; zeros do nothing)
@@ -1427,7 +1428,6 @@ static bool run_common(const char *path, u32 max_frames, int save_type, bool pla
     tm_defer(true);
     tm_fl_n = tm_fl_ms = tm_fl_max = 0;
     r.t0 = tm_ms();
-    r.play_t0 = r.t0;
     r.last_vbl = gbav_vblanks;
     u32 stack_used = 0;
     {   void *gbaa_bufs(int i);
@@ -1597,6 +1597,7 @@ static bool run_common(const char *path, u32 max_frames, int save_type, bool pla
     if (gba_jita_on) jita_log();
 #endif
     out->frames = g->frames;
+    out->play_frames = r.play_frames;
     out->instructions = g->instructions;
     out->real_ms = ms;
     out->fps_x10 = ms ? (u32)((g->frames - r.f0) * 10000ull / ms) : 0;   // frames run here (not those of a savestate)

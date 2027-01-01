@@ -1399,10 +1399,25 @@ int ui_home(bool intro)
         n = home_navigate(s, k, &was);
         int hit = (k & KEY_TOUCH) ? home_touch() : -1;
         if (hit >= 0) n = hit;
-        home_sel(n); sel_box = home_box(n);
-        PT(7, fade_go(&fd, n, home_box));
+        if (n == 2 && !pkv_enabled && s != 2) {
+            // The expanded SD tile occupies the former SD + PKVault slots.
+            // Rebuild its selected buffer on entry so a stale small-tile
+            // selection rectangle cannot survive in the cached home frame.
+            fd.sel = fd.old = 2; fd.t = FADE;
+            home_bot(2); top_home();
+        } else {
+            home_sel(n); sel_box = home_box(n);
+            PT(7, fade_go(&fd, n, home_box));
+        }
         if (hit >= 0 || (k & KEY_A)) { while (fd.t < FADE) { vb_wait(); fade_go(&fd, n, home_box); }
-            if (n == 8) { if (ui_pkvault()==UI_POLL) return UI_POLL;fd.sel=fd.old=8;fd.t=FADE;sel_box.h=0;ui_where=1;home_bot(8);top_home();continue; }
+            if (n == 8) {
+                if (ui_pkvault() == UI_POLL) return UI_POLL;
+                // Turning PKVault off removes its small tile. Keep focus on
+                // the expanded SD tile instead of the now-hidden PKVault box.
+                int resume_sel = pkv_enabled ? 8 : 2;
+                fd.sel = fd.old = resume_sel; fd.t = FADE; sel_box.h = 0; ui_where = 1;
+                home_bot(resume_sel); top_home(); continue;
+            }
             if (n == 7) { if (ui_activity() == UI_POLL) return UI_POLL; fd.sel = fd.old = 7; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(7); top_home(); continue; }
             if (n == 6) { if (ui_slot1() == -2) return UI_POLL; fd.sel = fd.old = 6; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(6); home_slot_top(6); continue; }
             if (n == 5) { if (ui_update(false) == -2) return UI_POLL; fd.sel = fd.old = 0; fd.t = FADE; sel_box.h = 0; ui_where = 1; home_bot(0); top_home(); continue; }

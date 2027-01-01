@@ -7,6 +7,7 @@
 
 typedef struct {
     uint32_t frames;
+    uint32_t play_frames;      // interactive frames only; excludes lid sleep
     unsigned long long instructions;
     uint32_t real_ms;
     uint32_t fps_x10;
