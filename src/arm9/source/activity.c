@@ -198,7 +198,7 @@ COLD bool activity_link_rom(const char *path, const uint8_t hash[32])
 }
 
 // Rewrite whole sectors; keep a backup and restore it if the final rename fails.
-COLD bool activity_remove_game(unsigned kind, const char *key)
+COLD bool activity_remove_game(unsigned kind, const char *key, const char *path)
 {
     if (!key || !key[0] || active)
         return false;
@@ -218,9 +218,16 @@ COLD bool activity_remove_game(unsigned kind, const char *key)
     size_t n;
     bool ok = true;
     while ((n = fread(&r, 1, sizeof(r), in)) != 0) {
-        if (n == sizeof(r) && activity_valid(&r) && r.kind == kind) {
-            activity_game_key(&r, record_key, sizeof(record_key));
-            if (!strcmp(record_key, key)) continue;
+        if (n == sizeof(r) && activity_valid(&r)) {
+            bool nds_family = kind == ACT_NDS || kind == ACT_EXTERNAL;
+            bool kind_match = nds_family
+                ? (r.kind == ACT_NDS || r.kind == ACT_EXTERNAL)
+                : r.kind == kind;
+            if (kind_match) {
+                activity_game_key(&r, record_key, sizeof(record_key));
+                if (!strcmp(record_key, key) ||
+                    (r.kind != ACT_SLOT && path && !strcmp(r.path, path))) continue;
+            }
         }
         if (fwrite(&r, 1, n, out) != n) { ok = false; break; }
         cothread_yield();

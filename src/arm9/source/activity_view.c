@@ -21,9 +21,16 @@ COLD static activity_game_t *find_game(activity_view_t *view, const activity_rec
 {
     char key[256];
     activity_game_key(r, key, sizeof(key));
+    bool nds_family = r->kind == ACT_NDS || r->kind == ACT_EXTERNAL;
     for (size_t i = 0; i < view->count; i++) {
         activity_game_t *g = view->games + i;
-        if (g->kind == r->kind && !strcmp(g->key, key)) {
+        bool same_kind = nds_family ? (g->kind == ACT_NDS || g->kind == ACT_EXTERNAL) : g->kind == r->kind;
+        bool same_identity = !strcmp(g->key, key);
+        // The same ROM can have legacy path-keyed records and newer sampled
+        // identity records. Keep them in one visible game entry when their
+        // exact SD path matches, so the Activity Log and browser card agree.
+        bool same_path = r->kind != ACT_SLOT && g->kind != ACT_SLOT && !strcmp(g->path, r->path);
+        if (same_kind && (same_identity || same_path)) {
             uint64_t end = (uint64_t)r->started + r->seconds;
             if (r->kind != ACT_SLOT && end >= g->last)
                 snprintf(g->path, sizeof(g->path), "%s", r->path);
@@ -40,7 +47,7 @@ COLD static activity_game_t *find_game(activity_view_t *view, const activity_rec
     }
     activity_game_t *g = view->games + view->count++;
     memset(g, 0, sizeof(*g));
-    g->kind = r->kind;
+    g->kind = nds_family ? ACT_NDS : r->kind;
     snprintf(g->key,sizeof(g->key),"%s",key);
     snprintf(g->path, sizeof(g->path), "%s", r->kind==ACT_SLOT?key:r->path);
     snprintf(g->title, sizeof(g->title), "%s", r->title);

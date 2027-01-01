@@ -355,7 +355,7 @@ ACT_UI_FN static int ui_activity(void)
                 int choice = ask("Remove activity?", lines, 3, "Cancel", "Remove");
                 if (choice == -2) { result = UI_POLL; break; }
                 if (choice == 1) {
-                    if (activity_remove_game(g->kind, g->key)) {
+                    if (activity_remove_game(g->kind, g->key, g->path)) {
                         activity_view_load(&library, 0); activity_view_sort(&library, order);
                         daily_loaded = false;
                         cursor = scroll = 0;

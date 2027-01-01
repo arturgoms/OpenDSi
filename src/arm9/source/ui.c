@@ -901,6 +901,20 @@ __attribute__((noinline, section(".latez"))) static void browser_activity_lookup
                 if (g->last > result.last) result.last = g->last;
             }
         }
+        // The sampled identity can differ after a card read failure or a ROM
+        // replacement at the same path. If exact identity matching missed,
+        // prefer the latest sampled-identity record for this exact path over
+        // legacy path-only history so the card cannot revive stale totals.
+        if (!found) {
+            const activity_game_t *path_identity = NULL;
+            for (size_t i = 0; i < browser_activity.count; i++) {
+                const activity_game_t *g = browser_activity.games + i;
+                bool type_match = expected == ACT_GBA ? g->kind == ACT_GBA : (g->kind == ACT_NDS || g->kind == ACT_EXTERNAL);
+                if (!type_match || strcmp(g->path, current) || strncmp(g->key, "romq1:", 6)) continue;
+                if (!path_identity || g->last > path_identity->last) path_identity = g;
+            }
+            if (path_identity) { result = *path_identity; found = true; }
+        }
         // Older sessions may use the file path or a full-ROM SHA as their key.
         if (!found) for (size_t i = 0; i < browser_activity.count; i++) {
             const activity_game_t *g = browser_activity.games + i;
@@ -991,16 +1005,16 @@ __attribute__((noinline, section(".latez"))) static void browser_activity_stats(
         return;
     }
     char value[48];
-    snprintf(value, sizeof(value), "%lluh %02um", (unsigned long long)(g->total / 3600), (unsigned)(g->total / 60 % 60));
+    snprintf(value, sizeof(value), "%llu:%02u:%02u", (unsigned long long)(g->total / 3600), (unsigned)(g->total / 60 % 60), (unsigned)(g->total % 60));
     browser_activity_row(fb, 17, 108, 94, "Play time", value);
     time_t t = (time_t)g->first; struct tm *tmv = gmtime(&t);
-    if (tmv) snprintf(value, sizeof(value), "%02d/%02d/%02d", tmv->tm_mon + 1, tmv->tm_mday, (tmv->tm_year + 1900) % 100); else snprintf(value, sizeof(value), "--");
+    if (tmv) snprintf(value, sizeof(value), "%02d/%02d/%04d", tmv->tm_mday, tmv->tm_mon + 1, tmv->tm_year + 1900); else snprintf(value, sizeof(value), "--");
     browser_activity_row(fb, 132, 108, 94, "First", value);
     uint64_t avg = g->plays ? g->total / g->plays : 0;
-    snprintf(value, sizeof(value), "%lluh %02um", (unsigned long long)(avg / 3600), (unsigned)(avg / 60 % 60));
+    snprintf(value, sizeof(value), "%llu:%02u:%02u", (unsigned long long)(avg / 3600), (unsigned)(avg / 60 % 60), (unsigned)(avg % 60));
     browser_activity_row(fb, 17, 108, 112, "Average", value);
     t = (time_t)g->last; tmv = gmtime(&t);
-    if (tmv) snprintf(value, sizeof(value), "%02d/%02d/%02d", tmv->tm_mon + 1, tmv->tm_mday, (tmv->tm_year + 1900) % 100); else snprintf(value, sizeof(value), "--");
+    if (tmv) snprintf(value, sizeof(value), "%02d/%02d/%04d", tmv->tm_mday, tmv->tm_mon + 1, tmv->tm_year + 1900); else snprintf(value, sizeof(value), "--");
     browser_activity_row(fb, 132, 108, 112, "Last", value);
     snprintf(value, sizeof(value), "%u", g->plays);
     browser_activity_row(fb, 17, 224, 130, "Times played", value);
